@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # cython: language_level=3
 # cython: profile=False
+# distutils: sources = simplestoragering/atintegrators/StrMPoleSymplectic4Pass.c simplestoragering/atintegrators/StrMPoleSymplectic4RadPass.c
 from .components cimport Element, assign_twiss
 from .globalvars cimport Cr, refgamma, refbeta
 from .Drift cimport drift_matrix
@@ -10,15 +11,29 @@ import numpy as np
 cimport numpy as np
 from libc.math cimport sqrt, cos, sin
 
-cdef extern from "StrMPoleSymplectic4Pass.c":
-    void StrMPoleSymplectic4Pass(double *r, double le, double *A, double *B,
-        int max_order, int num_int_steps)
+cdef extern from "atintegrators.h":
+    void StrMPoleSymplectic4Pass(double *r, double le, double bending_angle,
+        double *A, double *B, int max_order, int num_int_steps,
+        double entrance_angle, double exit_angle,
+        int FringeBendEntrance, int FringeBendExit,
+        double gK_entrance, double gK_exit,
+        int FringeQuadEntrance, int FringeQuadExit,
+        double *fringeIntM0, double *fringeIntP0,
+        double *T1, double *T2, double *R1, double *R2,
+        double *RApertures, double *EApertures,
+        double scaling, int num_particles)
 
-cdef extern from "StrMPoleSymplectic4RadPass.c":
-    void StrMPoleSymplectic4RadPass(double *r, double le, double *A, double *B,
-        int max_order, int num_int_steps,
-        double gamma, 
-        double *bdiff)
+    void StrMPoleSymplectic4RadPass(double *r, double le, double bending_angle,
+        double *A, double *B, int max_order, int num_int_steps,
+        double entrance_angle, double exit_angle,
+        int FringeBendEntrance, int FringeBendExit,
+        double gK_entrance, double gK_exit,
+        int FringeQuadEntrance, int FringeQuadExit,
+        double *fringeIntM0, double *fringeIntP0,
+        double *T1, double *T2, double *R1, double *R2,
+        double *RApertures, double *EApertures,
+        double scaling, double gamma0, double *bdiff,
+        int num_particles)
 
 cdef class Octupole(Element):
     """Octupole(name: str = None, length: float = 0, k3: float = 0, n_slices: int = 1, Ax: float = 10, Ay: float = 10)"""
@@ -74,7 +89,13 @@ cdef class Octupole(Element):
         r[5] = -particle[4]
         r[4] = particle[5]
 
-        StrMPoleSymplectic4Pass(<double *> &r, self.length, <double *> &A, <double *> &B, 3, self.n_slices)
+        StrMPoleSymplectic4Pass(<double *> &r, self.length, 0.0, <double *> &A, <double *> &B, 3, self.n_slices,
+                                0.0, 0.0, 0, 0, 0.0, 0.0, 0, 0,
+                                <double *> NULL, <double *> NULL,
+                                <double *> NULL, <double *> NULL,
+                                <double *> NULL, <double *> NULL,
+                                <double *> NULL, <double *> NULL,
+                                1.0, 1)
 
         particle[0] = r[0]
         particle[1] = r[1]
@@ -98,7 +119,13 @@ cdef class Octupole(Element):
         r[5] = -particle[4]
         r[4] = particle[5]
 
-        StrMPoleSymplectic4RadPass(<double *> &r, self.length, <double *> &A, <double *> &B, 3, self.n_slices, refgamma, <double*>NULL)
+        StrMPoleSymplectic4RadPass(<double *> &r, self.length, 0.0, <double *> &A, <double *> &B, 3, self.n_slices,
+                                   0.0, 0.0, 0, 0, 0.0, 0.0, 0, 0,
+                                   <double *> NULL, <double *> NULL,
+                                   <double *> NULL, <double *> NULL,
+                                   <double *> NULL, <double *> NULL,
+                                   <double *> NULL, <double *> NULL,
+                                   1.0, refgamma, <double *> NULL, 1)
 
         particle[0] = r[0]
         particle[1] = r[1]

@@ -1,0 +1,28 @@
+simplestoragering/atintegrators
+================================
+
+The C sources and headers in this directory are derived from
+Accelerator Toolbox (AT):
+
+    https://github.com/atcollab/at
+
+Copyright 2024 the Accelerator Toolbox Developers.
+
+They are distributed under the Apache License, Version 2.0.  A copy of the
+license is provided in the file LICENSE in this directory.
+
+Modifications for simplestoragering include:
+
+  * selecting and vendoring the integrator components required by
+    simplestoragering;
+  * adding plain C entry points for the templated magnet integrators so that
+    they can be called from Cython extension modules;
+  * marking constants in atconstants.h as static and bend_fringe() in
+    bendfringe.h as static, so that multiple integrator translation units can
+    be linked into one extension module;
+  * adding the SPDX license identifier and this attribution notice;
+  * removing the upstream pass methods and helper files that are not used by
+    simplestoragering.
+
+The rest of simplestoragering is distributed under the MIT license; see the
+LICENSE file at the repository root.

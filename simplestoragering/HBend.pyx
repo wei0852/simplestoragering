@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 # cython: language_level=3
+# distutils: sources = simplestoragering/atintegrators/BndMPoleSymplectic4Pass.c simplestoragering/atintegrators/BndMPoleSymplectic4RadPass.c
 from .components cimport Element, assign_twiss
 from .globalvars cimport Cr, pi, refbeta, refgamma
 from .c_functions cimport next_twiss, track_matrix
@@ -11,21 +12,29 @@ from libc.math cimport sqrt, cos, sin, sinh, cosh, pow, tan
 from libc.stdlib cimport malloc, free
 
 
-cdef extern from "BndMPoleSymplectic4Pass.c":
-    void BndMPoleSymplectic4Pass(double *r, double le, double irho, double *A, double *B,
-        int max_order, int num_int_steps,
+cdef extern from "atintegrators.h":
+    void BndMPoleSymplectic4Pass(double *r, double le, double bending_angle,
+        double *A, double *B, int max_order, int num_int_steps,
         double entrance_angle, double exit_angle,
         int FringeBendEntrance, int FringeBendExit,
-        double fint1, double fint2, double gap)
+        double gK_entrance, double gK_exit,
+        int FringeQuadEntrance, int FringeQuadExit,
+        double *fringeIntM0, double *fringeIntP0,
+        double *T1, double *T2, double *R1, double *R2,
+        double *RApertures, double *EApertures,
+        double scaling, int num_particles)
 
-cdef extern from "BndMPoleSymplectic4RadPass.c":
-    void BndMPoleSymplectic4RadPass(double *r, double le, double irho, double *A, double *B,
-            int max_order, int num_int_steps,
-            double entrance_angle, double exit_angle,
-            int FringeBendEntrance, int FringeBendExit,
-            double fint1, double fint2, double gap,
-            double gamma, 
-            double *bdiff)
+    void BndMPoleSymplectic4RadPass(double *r, double le, double bending_angle,
+        double *A, double *B, int max_order, int num_int_steps,
+        double entrance_angle, double exit_angle,
+        int FringeBendEntrance, int FringeBendExit,
+        double gK_entrance, double gK_exit,
+        int FringeQuadEntrance, int FringeQuadExit,
+        double *fringeIntM0, double *fringeIntP0,
+        double *T1, double *T2, double *R1, double *R2,
+        double *RApertures, double *EApertures,
+        double scaling, double gamma0, double *bdiff,
+        int num_particles)
 
 
 cdef class HBend(Element):
@@ -230,8 +239,16 @@ cdef class HBend(Element):
         r[3] = particle[3]
         r[5] = -particle[4]
         r[4] = particle[5]
-        BndMPoleSymplectic4Pass(<double *> &r, self.length, self.h, A, B, max_order, self.n_slices,
-                                    self.theta_in, self.theta_out, self.edge_method, self.edge_method, self.fint_in, self.fint_out, self.gap)
+        BndMPoleSymplectic4Pass(<double *> &r, self.length, self.length * self.h, A, B, max_order, self.n_slices,
+                                self.theta_in, self.theta_out,
+                                self.edge_method, self.edge_method,
+                                self.gap * self.fint_in, self.gap * self.fint_out,
+                                0, 0,
+                                <double *> NULL, <double *> NULL,
+                                <double *> NULL, <double *> NULL,
+                                <double *> NULL, <double *> NULL,
+                                <double *> NULL, <double *> NULL,
+                                1.0, 1)
         particle[0] = r[0]
         particle[1] = r[1]
         particle[2] = r[2]
@@ -298,8 +315,16 @@ cdef class HBend(Element):
         r[5] = -particle[4]
         r[4] = particle[5]
 
-        BndMPoleSymplectic4RadPass(<double *> &r, self.length, self.h, A, B, max_order, self.n_slices,
-                                    self.theta_in, self.theta_out, self.edge_method, self.edge_method, self.fint_in, self.fint_out, self.gap, refgamma, <double*>NULL)
+        BndMPoleSymplectic4RadPass(<double *> &r, self.length, self.length * self.h, A, B, max_order, self.n_slices,
+                                    self.theta_in, self.theta_out,
+                                    self.edge_method, self.edge_method,
+                                    self.gap * self.fint_in, self.gap * self.fint_out,
+                                    0, 0,
+                                    <double *> NULL, <double *> NULL,
+                                    <double *> NULL, <double *> NULL,
+                                    <double *> NULL, <double *> NULL,
+                                    <double *> NULL, <double *> NULL,
+                                    1.0, refgamma, <double *> NULL, 1)
         particle[0] = r[0]
         particle[1] = r[1]
         particle[2] = r[2]

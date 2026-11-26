@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # cython: language_level=3
 # cython: profile=False
+# distutils: sources = simplestoragering/atintegrators/RFCavityPass.c
 from .components cimport Element, assign_twiss
 from .globalvars cimport Cr, refgamma, refbeta, refenergy
 from .Drift cimport drift_matrix
@@ -11,9 +12,9 @@ cimport numpy as np
 from libc.math cimport sqrt, cos, sin
 
 
-cdef extern from "RFCavityPass.c":
+cdef extern from "atintegrators.h":
     void RFCavityPass(double *r_in, double le, double nv, double freq, double h, double lag, double philag,
-                  int nturn, double T0)
+                  int nturn, double T0, int num_particles)
 
 cdef class RFCavity(Element):
     """RFCavity(name: str = None, voltage_in_MeV: float = 0, frequency: float = 0, harmonic_number: float = 0, phase: float = 0)"""
@@ -45,7 +46,7 @@ cdef class RFCavity(Element):
         nv = self.voltage / refenergy
         T0 = 1.0/self.f_rf  #      /* Does not matter since nturns == 0 */
 
-        RFCavityPass(<double *> &r, 0.0, nv, self.f_rf, self.harmonic_number, 0.0, self.phase, 0, T0)
+        RFCavityPass(<double *> &r, 0.0, nv, self.f_rf, self.harmonic_number, 0.0, self.phase, 0, T0, 1)
 
         particle[0] = r[0]
         particle[1] = r[1]
