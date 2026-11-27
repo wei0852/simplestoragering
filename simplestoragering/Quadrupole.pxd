@@ -11,6 +11,14 @@ from libc.math cimport sqrt, cos, sin, sinh, cosh
 
 cdef class Quadrupole(Element):
     """normal Quadrupole"""
+    cdef public int FringeQuadEntrance, FringeQuadExit
+    cdef double _fringeIntM0[5]
+    cdef double _fringeIntP0[5]
+    cdef bint _has_fringeIntM0
+    cdef bint _has_fringeIntP0
+
+    cdef void _copy_fringe_from(self, Quadrupole other) noexcept
+    cdef void _zero_fringe_face(self, bint entrance) noexcept
     cdef int symplectic_track(self, double[6] particle)
     cdef int symplectic4pass(self, double[6] particle)
     cdef int radiation_track(self, double[6] particle)
