@@ -189,17 +189,16 @@ class CSLattice(object):
                     particle3[i] = particle3[i] + xco[i]
                     particle4[i] = particle4[i] + xco[i]
                     particle5[i] = particle5[i] + xco[i]
-                for nper in range(self.n_periods):
-                    for ele in self.elements:
-                        ele.closed_orbit = particle0
-                        flag0 = symplectic_track_ele(ele, particle0)
-                        flag1 = symplectic_track_ele(ele, particle1)
-                        flag2 = symplectic_track_ele(ele, particle2)
-                        flag3 = symplectic_track_ele(ele, particle3)
-                        flag4 = symplectic_track_ele(ele, particle4)
-                        flag5 = symplectic_track_ele(ele, particle5)
-                        if (flag0 + flag1 + flag2 + flag3 + flag4 + flag5) != 0:
-                            raise Unstable(f'particle lost at {ele.s}')
+                for ele in self.elements:
+                    ele.closed_orbit = particle0
+                    flag0 = symplectic_track_ele(ele, particle0)
+                    flag1 = symplectic_track_ele(ele, particle1)
+                    flag2 = symplectic_track_ele(ele, particle2)
+                    flag3 = symplectic_track_ele(ele, particle3)
+                    flag4 = symplectic_track_ele(ele, particle4)
+                    flag5 = symplectic_track_ele(ele, particle5)
+                    if (flag0 + flag1 + flag2 + flag3 + flag4 + flag5) != 0:
+                        raise Unstable(f'particle lost at {ele.s}')
                 for i in range(4):
                     mv[i, 0] = (particle1[i] - particle0[i]) / precision
                     mv[i, 1] = (particle2[i] - particle0[i]) / precision
