@@ -10,6 +10,78 @@ from .globalvars cimport Cr, refgamma, pi
 from .c_functions cimport next_twiss, track_matrix
 
 
+cdef double _factorial(int n) noexcept:
+    cdef double result = 1.0
+    cdef int i
+    for i in range(2, n + 1):
+        result *= i
+    return result
+
+
+cdef class _PolyView:
+    """Lightweight writable view of an element's A or B coefficient array.
+
+    The view keeps the owning element alive.  Every write is forwarded to the
+    C array and refreshes the cached multipole order, so Python code can use
+    ``ele.B[3] = value`` without leaving the atintegrator's max_order stale.
+    """
+
+    cdef Element owner
+    cdef double* data
+    cdef int n
+
+    def __len__(self):
+        return self.n
+
+    def __getitem__(self, key):
+        cdef Py_ssize_t i
+        if isinstance(key, slice):
+            return [self.data[i] for i in range(*key.indices(self.n))]
+        i = key
+        if i < 0:
+            i += self.n
+        if i < 0 or i >= self.n:
+            raise IndexError(key)
+        return self.data[i]
+
+    def __setitem__(self, key, value):
+        cdef Py_ssize_t i, k
+        cdef list indices
+        cdef list values
+        if isinstance(key, slice):
+            indices = list(range(*key.indices(self.n)))
+            values = list(value)
+            if len(values) != len(indices):
+                raise ValueError("length mismatch in multipole coefficient assignment")
+            for k in range(len(indices)):
+                self.data[indices[k]] = values[k]
+        else:
+            i = key
+            if i < 0:
+                i += self.n
+            if i < 0 or i >= self.n:
+                raise IndexError(key)
+            self.data[i] = value
+        self.owner._refresh_order()
+
+    def __iter__(self):
+        return iter([self.data[i] for i in range(self.n)])
+
+    def __array__(self, dtype=None, copy=None):
+        return np.asarray([self.data[i] for i in range(self.n)], dtype=dtype)
+
+    def __repr__(self):
+        return repr([self.data[i] for i in range(self.n)])
+
+
+cdef _PolyView _make_poly_view(Element owner, double* data):
+    cdef _PolyView view = _PolyView.__new__(_PolyView)
+    view.owner = owner
+    view.data = data
+    view.n = MAX_ORDER + 1
+    return view
+
+
 cdef class Element():
     """parent class of magnet components
 
@@ -20,7 +92,12 @@ cdef class Element():
         s: float, location in a line or ring.
         h: float, curvature of the reference trajectory.
         theta_in, theta_out: float, edge angle of Bends.
-        k1, k2, k3: float, multipole strength. (q/P0) (\partial^n B_y)/(\partial x^n)
+        k1, k2, k3: float convenience views of the multipole strengths.
+                     (q/P0) (\partial^n B_y)/(\partial x^n)
+        A, B: writable normal/skew multipole coefficient arrays used by the
+              AT integrators.  B[n] = k_n / n!, A[n] is the skew counterpart.
+              The array length is MAX_ORDER + 1, currently 11.
+        max_order: int, highest nonzero multipole order currently in A/B.
         Ax, Ay: float, aperture.
         n_slices: int, slice magnets for RDTs calculation and particle tracking.
         closed_orbit: float[6]
@@ -35,6 +112,106 @@ cdef class Element():
         linear_optics() -> np.array([i1, i2, i3, i4, i5, xix, xiy]), 
                            np.array([betax, alphax, gammax, betay, alphay, gammay, etax, etaxp, etay, etayp, psix, psiy])
     """
+
+    cdef void _refresh_order(self) noexcept:
+        """Keep the atintegrator max_order consistent with A/B contents."""
+        cdef int i
+        for i in range(MAX_ORDER, 0, -1):
+            if self._A[i] != 0.0 or self._B[i] != 0.0:
+                self._max_order = i
+                return
+        self._max_order = 1
+
+    cdef void _copy_polynom_from(self, Element other) noexcept:
+        cdef int i
+        for i in range(MAX_ORDER + 1):
+            self._A[i] = other._A[i]
+            self._B[i] = other._B[i]
+        self._max_order = other._max_order
+
+    @property
+    def A(self):
+        """Writable view of the skew multipole coefficients A[0..MAX_ORDER]."""
+        return _make_poly_view(self, &self._A[0])
+
+    @A.setter
+    def A(self, values):
+        cdef Py_ssize_t i, n
+        cdef list seq = list(values)
+        n = len(seq)
+        if n > MAX_ORDER + 1:
+            raise ValueError(f"A accepts at most {MAX_ORDER + 1} coefficients")
+        for i in range(n):
+            self._A[i] = seq[i]
+        for i in range(n, MAX_ORDER + 1):
+            self._A[i] = 0.0
+        self._refresh_order()
+
+    @property
+    def B(self):
+        """Writable view of the normal multipole coefficients B[0..MAX_ORDER]."""
+        return _make_poly_view(self, &self._B[0])
+
+    @B.setter
+    def B(self, values):
+        cdef Py_ssize_t i, n
+        cdef list seq = list(values)
+        n = len(seq)
+        if n > MAX_ORDER + 1:
+            raise ValueError(f"B accepts at most {MAX_ORDER + 1} coefficients")
+        for i in range(n):
+            self._B[i] = seq[i]
+        for i in range(n, MAX_ORDER + 1):
+            self._B[i] = 0.0
+        self._refresh_order()
+
+    @property
+    def max_order(self):
+        """Highest nonzero multipole order, as passed to the atintegrators."""
+        return self._max_order
+
+    @property
+    def k1(self):
+        """Normal quadrupole strength k1 = B[1]."""
+        return self._B[1]
+
+    @k1.setter
+    def k1(self, double value):
+        self._B[1] = value
+        self._refresh_order()
+
+    @property
+    def k2(self):
+        """Normal sextupole strength k2 = 2 * B[2]."""
+        return 2.0 * self._B[2]
+
+    @k2.setter
+    def k2(self, double value):
+        self._B[2] = 0.5 * value
+        self._refresh_order()
+
+    @property
+    def k3(self):
+        """Normal octupole strength k3 = 6 * B[3]."""
+        return 6.0 * self._B[3]
+
+    @k3.setter
+    def k3(self, double value):
+        self._B[3] = value / 6.0
+        self._refresh_order()
+
+    def get_kn(self, int n):
+        """Return k_n = n! * B[n]."""
+        if n < 0 or n > MAX_ORDER:
+            raise IndexError(n)
+        return _factorial(n) * self._B[n]
+
+    def set_kn(self, int n, double value):
+        """Set k_n = n! * B[n]."""
+        if n < 0 or n > MAX_ORDER:
+            raise IndexError(n)
+        self._B[n] = value / _factorial(n)
+        self._refresh_order()
 
     @property
     def matrix(self):

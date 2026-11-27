@@ -9,7 +9,6 @@ import numpy as np
 cimport numpy as np
 cimport cython
 from libc.math cimport sqrt, cos, sin, sinh, cosh, pow, tan
-from libc.stdlib cimport malloc, free
 
 
 cdef extern from "atintegrators.h":
@@ -75,11 +74,14 @@ cdef class HBend(Element):
     @property
     def matrix(self):
         cdef double[6][6] matrix
-        hbend_matrix(matrix, self.length, self.h, self.theta_in, self.theta_out, self.k1, self.gap, self.fint_in, self.fint_out)
+        hbend_matrix(matrix, self.length, self.h, self.theta_in, self.theta_out, self._B[1], self.gap, self.fint_in, self.fint_out)
         return np.array(matrix)
 
     cdef int symplectic_track(self, double[6] particle):
-        if self.n_slices > 1 or self.k2 != 0 or self.k3 != 0:
+        # The SAMM map is only valid for a normal quadrupole/dipole body.
+        # Any skew or higher-order component must use the atintegrator.
+        if (self.n_slices > 1 or self._max_order > 1
+                or self._B[0] != 0 or self._A[0] != 0 or self._A[1] != 0):
             return self.symplectic4pass(particle)
         # else use faster method (SAMM)
         x0 = particle[0]
@@ -93,7 +95,7 @@ cdef class HBend(Element):
 
         ds = self.length
         k0 = self.h
-        k1 = self.k1
+        k1 = self._B[1]
         d1_square = 1 + 2 * dp0 / beta0 + dp0 * dp0
         if d1_square <= 0:
             return -1
@@ -189,57 +191,14 @@ cdef class HBend(Element):
 
     cdef int symplectic4pass(self, double[6] particle):
         cdef double[6] r
-        cdef double* A = NULL
-        cdef double* B = NULL
-        if self.k3 != 0:
-            A = <double *>malloc(4 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(4 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            A[2] = 0.0
-            A[3] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            B[2] = self.k2 / 2
-            B[3] = self.k3 / 6
-            max_order = 3
-        elif self.k2 != 0:
-            A = <double *>malloc(3 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(3 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            A[2] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            B[2] = self.k2 / 2
-            max_order = 2
-        else:
-            A = <double *>malloc(2 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(2 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            max_order = 1
         r[0] = particle[0]
         r[1] = particle[1]
         r[2] = particle[2]
         r[3] = particle[3]
         r[5] = -particle[4]
         r[4] = particle[5]
-        BndMPoleSymplectic4Pass(<double *> &r, self.length, self.length * self.h, A, B, max_order, self.n_slices,
+        BndMPoleSymplectic4Pass(<double *> &r, self.length, self.length * self.h,
+                                &self._A[0], &self._B[0], self._max_order, self.n_slices,
                                 self.theta_in, self.theta_out,
                                 self.edge_method, self.edge_method,
                                 self.gap * self.fint_in, self.gap * self.fint_out,
@@ -255,59 +214,12 @@ cdef class HBend(Element):
         particle[3] = r[3]
         particle[4] = -r[5]
         particle[5] = r[4]
-        free(A)
-        free(B)
         if not (particle[0] / self.Ax) ** 2 + (particle[2] / self.Ay) ** 2 < 1:
             return -1
         return 0
 
     cdef int radiation_track(self, double[6] particle):
         cdef double[6] r
-        cdef double* A = NULL
-        cdef double* B = NULL
-
-        if self.k3 != 0:
-            A = <double *>malloc(4 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(4 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            A[2] = 0.0
-            A[3] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            B[2] = self.k2 / 2
-            B[3] = self.k3 / 6
-            max_order = 3
-        elif self.k2 != 0:
-            A = <double *>malloc(3 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(3 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            A[2] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            B[2] = self.k2 / 2
-            max_order = 2
-        else:
-            A = <double *>malloc(2 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(2 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            max_order = 1
         r[0] = particle[0]
         r[1] = particle[1]
         r[2] = particle[2]
@@ -315,24 +227,23 @@ cdef class HBend(Element):
         r[5] = -particle[4]
         r[4] = particle[5]
 
-        BndMPoleSymplectic4RadPass(<double *> &r, self.length, self.length * self.h, A, B, max_order, self.n_slices,
-                                    self.theta_in, self.theta_out,
-                                    self.edge_method, self.edge_method,
-                                    self.gap * self.fint_in, self.gap * self.fint_out,
-                                    0, 0,
-                                    <double *> NULL, <double *> NULL,
-                                    <double *> NULL, <double *> NULL,
-                                    <double *> NULL, <double *> NULL,
-                                    <double *> NULL, <double *> NULL,
-                                    1.0, refgamma, <double *> NULL, 1)
+        BndMPoleSymplectic4RadPass(<double *> &r, self.length, self.length * self.h,
+                                   &self._A[0], &self._B[0], self._max_order, self.n_slices,
+                                   self.theta_in, self.theta_out,
+                                   self.edge_method, self.edge_method,
+                                   self.gap * self.fint_in, self.gap * self.fint_out,
+                                   0, 0,
+                                   <double *> NULL, <double *> NULL,
+                                   <double *> NULL, <double *> NULL,
+                                   <double *> NULL, <double *> NULL,
+                                   <double *> NULL, <double *> NULL,
+                                   1.0, refgamma, <double *> NULL, 1)
         particle[0] = r[0]
         particle[1] = r[1]
         particle[2] = r[2]
         particle[3] = r[3]
         particle[4] = -r[5]
         particle[5] = r[4]
-        free(A)
-        free(B)
         if not (particle[0] / self.Ax) ** 2 + (particle[2] / self.Ay) ** 2 < 1:
             return -1
         return 0
@@ -353,7 +264,7 @@ cdef class HBend(Element):
         ll = self.length
         rho = 1/self.h
         rho2 = rho * rho
-        K = self.k1
+        K = self._B[1]
         kx2 = K + 1.0 / rho2
         kz2 = -K
         eps1 = tan(self.theta_in) / rho
@@ -424,7 +335,12 @@ cdef class HBend(Element):
         integrals[6] += (- self.h * tan(self.theta_out - self.h * self.gap * self.fint_out * (1 + sin_edge * sin_edge) / cos_edge) * betaz3) / 4 / pi
 
     cpdef copy(self):
-        return HBend(self.name, self.length, self.theta, self.theta_in, self.theta_out, self.k1, self.gap, self.fint_in, self.fint_out, self.n_slices, self.k2, self.k3, self.edge_method, self.Ax, self.Ay)
+        cdef HBend ele = HBend(self.name, self.length, self.theta, self.theta_in, self.theta_out,
+                               self._B[1], self.gap, self.fint_in, self.fint_out, self.n_slices,
+                               2.0 * self._B[2], 6.0 * self._B[3], self.edge_method,
+                               self.Ax, self.Ay)
+        ele._copy_polynom_from(self)
+        return ele
     
     @cython.cdivision(True)
     cpdef linear_optics(self):
@@ -432,7 +348,7 @@ cdef class HBend(Element):
         cdef double[6][6] matrix
         cdef double[7] integrals=[0, 0, 0, 0, 0, 0, 0]
         cdef double[12] twiss1
-        hbend_matrix(matrix, self.length, self.h, self.theta_in, self.theta_out, self.k1, self.gap, self.fint_in, self.fint_out)
+        hbend_matrix(matrix, self.length, self.h, self.theta_in, self.theta_out, self._B[1], self.gap, self.fint_in, self.fint_out)
         next_twiss(matrix, twiss0, twiss1)
         self.__radiation_integrals(self.length, integrals, twiss0, twiss1)
         return np.array(integrals), np.array(twiss1)
@@ -447,16 +363,21 @@ cdef class HBend(Element):
         cdef double[6][6] matrix
         cdef double[6] closed_orbit
         cdef double[12] twiss1
+        cdef double k1 = self._B[1]
+        cdef double k2 = 2.0 * self._B[2]
+        cdef double k3 = 6.0 * self._B[3]
         ele_list = []
         closed_orbit = self.closed_orbit
         if n_slices == 1:
-            ele = HBend(self.name, self.length, self.theta, self.theta_in, self.theta_out, self.k1, self.gap, self.fint_in, self.fint_out, self.n_slices, self.k2, self.k3, self.edge_method, self.Ax, self.Ay)
+            ele = HBend(self.name, self.length, self.theta, self.theta_in, self.theta_out, k1, self.gap, self.fint_in, self.fint_out, self.n_slices, k2, k3, self.edge_method, self.Ax, self.Ay)
+            ele._copy_polynom_from(self)
             ele.s = current_s
             assign_twiss(ele, twiss0)
             return [ele]
         length = self.length / n_slices
         sub_slices = max(int(self.n_slices / n_slices), 1)
-        ele = HBend(self.name, self.length, self.theta, self.theta_in, self.theta_out, self.k1, self.gap, self.fint_in, self.fint_out, self.n_slices, self.k2, self.k3, self.edge_method, self.Ax, self.Ay)
+        ele = HBend(self.name, self.length, self.theta, self.theta_in, self.theta_out, k1, self.gap, self.fint_in, self.fint_out, self.n_slices, k2, k3, self.edge_method, self.Ax, self.Ay)
+        ele._copy_polynom_from(self)
         ele.length = length
         ele.n_slices = sub_slices
         ele.theta_out = 0.0
@@ -472,7 +393,8 @@ cdef class HBend(Element):
         ele_list.append(ele)
         current_s = current_s + ele.length
         for i in range(n_slices - 2):
-            ele = HBend(self.name, self.length, self.theta, self.theta_in, self.theta_out, self.k1, self.gap, self.fint_in, self.fint_out, self.n_slices, self.k2, self.k3, self.edge_method, self.Ax, self.Ay)
+            ele = HBend(self.name, self.length, self.theta, self.theta_in, self.theta_out, k1, self.gap, self.fint_in, self.fint_out, self.n_slices, k2, k3, self.edge_method, self.Ax, self.Ay)
+            ele._copy_polynom_from(self)
             ele.length = length
             ele.n_slices = sub_slices
             ele.theta_in = 0.0
@@ -490,7 +412,8 @@ cdef class HBend(Element):
             ele_list.append(ele)
             current_s = current_s + ele.length
         length = self.length + self.s - current_s
-        ele = HBend(self.name, self.length, self.theta, self.theta_in, self.theta_out, self.k1, self.gap, self.fint_in, self.fint_out, self.n_slices, self.k2, self.k3, self.edge_method, self.Ax, self.Ay)
+        ele = HBend(self.name, self.length, self.theta, self.theta_in, self.theta_out, k1, self.gap, self.fint_in, self.fint_out, self.n_slices, k2, k3, self.edge_method, self.Ax, self.Ay)
+        ele._copy_polynom_from(self)
         ele.length = length
         ele.n_slices = sub_slices
         ele.theta_in = 0.0
@@ -506,6 +429,8 @@ cdef class HBend(Element):
         cdef double[6][6] matrix
         cdef double[12] twiss1
         cdef double length, b4l, b3l
+        cdef double k2 = 2.0 * self._B[2]
+        cdef double k3 = 6.0 * self._B[3]
         cdef complex h21000, h30000, h10110, h10020, h10200, jj
         cdef complex h21000j, h30000j, h10110j, h10020j, h10200j
         cdef complex  h22000, h11110, h00220, h31000, h40000, h20110, h11200, h20020, h20200, h00310, h00400
@@ -513,8 +438,8 @@ cdef class HBend(Element):
         h21000 = h30000 = h10110 = h10020 = h10200 = 0
         h22000 = h11110 = h00220 = h31000 = h40000 = h20110 = h11200 = h20020 = h20200 = h00310 = h00400 = 0
         length = self.length / 4
-        b4l = length * self.k3 / 6
-        b3l_0 = length * self.k2 / 2
+        b4l = length * k3 / 6
+        b3l_0 = length * k2 / 2
         if not b4l and not b3l_0:
             return np.zeros(16)
         bend_slices = self.slice(4)

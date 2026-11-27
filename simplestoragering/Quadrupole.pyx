@@ -8,7 +8,6 @@ from .c_functions cimport next_twiss, track_matrix
 import numpy as np
 cimport numpy as np
 from libc.math cimport sqrt, cos, sin, sinh, cosh
-from libc.stdlib cimport malloc, free
 
 
 cdef extern from "atintegrators.h":
@@ -57,13 +56,17 @@ cdef class Quadrupole(Element):
         cdef double[6][6] matrix
         cdef double[6] closed_orbit
         cdef double current_s, length
+        cdef double k1 = self._B[1]
+        cdef double k2 = 2.0 * self._B[2]
+        cdef double k3 = 6.0 * self._B[3]
         ele_list = []
         current_s = self.s
         length = self.length / n_slices
         sub_slices = max(int(self.n_slices / n_slices), 1)
         closed_orbit = self.closed_orbit
         for i in range(n_slices):
-            ele = Quadrupole(self.name, length, self.k1, self.k2, self.k3, sub_slices, self.Ax, self.Ay)
+            ele = Quadrupole(self.name, length, k1, k2, k3, sub_slices, self.Ax, self.Ay)
+            ele._copy_polynom_from(self)
             ele.s = current_s
             assign_twiss(ele, twiss0)
             track_matrix(ele, matrix)
@@ -79,11 +82,14 @@ cdef class Quadrupole(Element):
     @property
     def matrix(self):
         cdef double[6][6] matrix
-        quad_matrix(matrix, self.length, self.k1)
+        quad_matrix(matrix, self.length, self._B[1])
         return np.array(matrix)
 
     cdef int symplectic_track(self, double[6] particle):
-        if self.n_slices > 1 or self.k2 != 0 or self.k3 != 0:
+        # The SAMM map is only valid for a pure normal quadrupole.  Any skew,
+        # dipole or higher-order component must go through the atintegrator.
+        if (self.n_slices > 1 or self._max_order > 1
+                or self._B[0] != 0 or self._A[0] != 0 or self._A[1] != 0):
             return self.symplectic4pass(particle)
         # else use faster method (SAMM)
         x0 = particle[0]
@@ -95,7 +101,7 @@ cdef class Quadrupole(Element):
         beta0 = refbeta
 
         ds = self.length
-        k1 = self.k1
+        k1 = self._B[1]
         d1_square = 1 + 2 * dp0 / beta0 + dp0 * dp0
         if d1_square <= 0:
             return -1
@@ -170,57 +176,14 @@ cdef class Quadrupole(Element):
 
     cdef int symplectic4pass(self, double[6] particle):
         cdef double[6] r
-        cdef double* A = NULL
-        cdef double* B = NULL
-        if self.k3 != 0:
-            A = <double *>malloc(4 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(4 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            A[2] = 0.0
-            A[3] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            B[2] = self.k2 / 2
-            B[3] = self.k3 / 6
-            max_order = 3
-        elif self.k2 != 0:
-            A = <double *>malloc(3 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(3 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            A[2] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            B[2] = self.k2 / 2
-            max_order = 2
-        else:
-            A = <double *>malloc(2 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(2 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            max_order = 1
         r[0] = particle[0]
         r[1] = particle[1]
         r[2] = particle[2]
         r[3] = particle[3]
         r[5] = -particle[4]
         r[4] = particle[5]
-        StrMPoleSymplectic4Pass(<double *> &r, self.length, 0.0, A, B, max_order, self.n_slices,
+        StrMPoleSymplectic4Pass(<double *> &r, self.length, 0.0,
+                                &self._A[0], &self._B[0], self._max_order, self.n_slices,
                                 0.0, 0.0, 0, 0, 0.0, 0.0, 0, 0,
                                 <double *> NULL, <double *> NULL,
                                 <double *> NULL, <double *> NULL,
@@ -234,58 +197,12 @@ cdef class Quadrupole(Element):
         particle[3] = r[3]
         particle[4] = -r[5]
         particle[5] = r[4]
-        free(A)
-        free(B)
         if not (particle[0] / self.Ax) ** 2 + (particle[2] / self.Ay) ** 2 < 1:
             return -1
         return 0
 
     cdef int radiation_track(self, double[6] particle):
         cdef double[6] r
-        cdef double* A = NULL
-        cdef double* B = NULL
-        if self.k3 != 0:
-            A = <double *>malloc(4 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(4 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            A[2] = 0.0
-            A[3] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            B[2] = self.k2 / 2
-            B[3] = self.k3 / 6
-            max_order = 3
-        elif self.k2 != 0:
-            A = <double *>malloc(3 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(3 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            A[2] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            B[2] = self.k2 / 2
-            max_order = 2
-        else:
-            A = <double *>malloc(2 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(2 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            max_order = 1
         r[0] = particle[0]
         r[1] = particle[1]
         r[2] = particle[2]
@@ -293,7 +210,8 @@ cdef class Quadrupole(Element):
         r[5] = -particle[4]
         r[4] = particle[5]
 
-        StrMPoleSymplectic4RadPass(<double *> &r, self.length, 0.0, A, B, max_order, self.n_slices,
+        StrMPoleSymplectic4RadPass(<double *> &r, self.length, 0.0,
+                                   &self._A[0], &self._B[0], self._max_order, self.n_slices,
                                    0.0, 0.0, 0, 0, 0.0, 0.0, 0, 0,
                                    <double *> NULL, <double *> NULL,
                                    <double *> NULL, <double *> NULL,
@@ -307,14 +225,15 @@ cdef class Quadrupole(Element):
         particle[3] = r[3]
         particle[4] = -r[5]
         particle[5] = r[4]
-        free(A)
-        free(B)
         if not (particle[0] / self.Ax) ** 2 + (particle[2] / self.Ay) ** 2 < 1:
             return -1
         return 0
 
     cpdef copy(self):
-        return Quadrupole(self.name, self.length, self.k1, self.k2, self.k3, self.n_slices, self.Ax, self.Ay)
+        cdef Quadrupole ele = Quadrupole(self.name, self.length, self._B[1], 2.0 * self._B[2],
+                                         6.0 * self._B[3], self.n_slices, self.Ax, self.Ay)
+        ele._copy_polynom_from(self)
+        return ele
 
     cpdef linear_optics(self):
         cdef double[12] twiss0 = [self.betax, self.alphax, self.gammax, self.betay, self.alphay, self.gammay, self.etax, self.etaxp, self.etay, self.etayp, self.psix, self.psiy]
@@ -322,7 +241,7 @@ cdef class Quadrupole(Element):
         cdef double[12] twiss1
         cdef double[6][6] matrix
 
-        quad_matrix(matrix, self.length, self.k1)
+        quad_matrix(matrix, self.length, self._B[1])
         next_twiss(matrix, twiss0, twiss1)
         betax0 = twiss0[0]
         betaz0 = twiss0[3]
@@ -333,7 +252,7 @@ cdef class Quadrupole(Element):
 
         ll = self.length
 
-        K = self.k1
+        K = self._B[1]
         kx2 = K
         kz2 = -K
 
@@ -357,6 +276,9 @@ cdef class Quadrupole(Element):
         cdef double[6] closed_orbit
         cdef double[12] twiss1
         cdef double length, b4l, b3l
+        cdef double k1 = self._B[1]
+        cdef double k2 = 2.0 * self._B[2]
+        cdef double k3 = 6.0 * self._B[3]
         cdef complex h21000, h30000, h10110, h10020, h10200, jj
         cdef complex h21000j, h30000j, h10110j, h10020j, h10200j
         cdef complex  h22000, h11110, h00220, h31000, h40000, h20110, h11200, h20020, h20200, h00310, h00400
@@ -366,9 +288,10 @@ cdef class Quadrupole(Element):
         n_slices = 4
         length = self.length / n_slices
         sub_slices = max(int(self.n_slices / n_slices), 1)
-        b4l = length * self.k3 / 6
-        b3l_0 = length * self.k2 / 2
-        ele_slice = Quadrupole(self.name, length, self.k1, self.k2, self.k3, sub_slices, self.Ax, self.Ay)
+        b4l = length * k3 / 6
+        b3l_0 = length * k2 / 2
+        ele_slice = Quadrupole(self.name, length, k1, k2, k3, sub_slices, self.Ax, self.Ay)
+        ele_slice._copy_polynom_from(self)
         closed_orbit = self.closed_orbit
         for i in range(4):
             assign_twiss(ele_slice, twiss0)

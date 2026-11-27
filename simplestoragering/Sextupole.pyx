@@ -10,7 +10,6 @@ from .c_functions cimport next_twiss, track_matrix
 import numpy as np
 cimport numpy as np
 from libc.math cimport sqrt, cos, sin
-from libc.stdlib cimport malloc, free
 
 
 cdef extern from "atintegrators.h":
@@ -57,13 +56,16 @@ cdef class Sextupole(Element):
         cdef double[6][6] matrix
         cdef double[6] closed_orbit
         cdef double current_s, length
+        cdef double k2 = 2.0 * self._B[2]
+        cdef double k3 = 6.0 * self._B[3]
         ele_list = []
         current_s = self.s
         length = self.length / n_slices
         sub_slices = max(int(self.n_slices / n_slices), 1)
         closed_orbit = self.closed_orbit
         for i in range(n_slices):
-            ele = Sextupole(self.name, length, self.k2, self.k3, sub_slices, self.Ax, self.Ay)
+            ele = Sextupole(self.name, length, k2, k3, sub_slices, self.Ax, self.Ay)
+            ele._copy_polynom_from(self)
             assign_twiss(ele, twiss0)
             ele.closed_orbit = closed_orbit
             ele.s = current_s
@@ -85,38 +87,6 @@ cdef class Sextupole(Element):
 
     cdef int symplectic_track(self, double[6] particle):
         cdef double[6] r
-        cdef double* A = NULL
-        cdef double* B = NULL
-        if self.k3 != 0:
-            A = <double *>malloc(4 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(4 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            A[2] = 0.0
-            A[3] = 0.0
-            B[0] = 0.0
-            B[1] = 0.0
-            B[2] = self.k2 / 2
-            B[3] = self.k3 / 6
-            max_order = 3
-        else:
-            A = <double *>malloc(3 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(3 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            A[2] = 0.0
-            B[0] = 0.0
-            B[1] = 0.0
-            B[2] = self.k2 / 2
-            max_order = 2
         r[0] = particle[0]
         r[1] = particle[1]
         r[2] = particle[2]
@@ -124,7 +94,8 @@ cdef class Sextupole(Element):
         r[5] = -particle[4]
         r[4] = particle[5]
 
-        StrMPoleSymplectic4Pass(<double *> &r, self.length, 0.0, A, B, max_order, self.n_slices,
+        StrMPoleSymplectic4Pass(<double *> &r, self.length, 0.0,
+                                &self._A[0], &self._B[0], self._max_order, self.n_slices,
                                 0.0, 0.0, 0, 0, 0.0, 0.0, 0, 0,
                                 <double *> NULL, <double *> NULL,
                                 <double *> NULL, <double *> NULL,
@@ -138,46 +109,12 @@ cdef class Sextupole(Element):
         particle[3] = r[3]
         particle[4] = -r[5]
         particle[5] = r[4]
-        free(A)
-        free(B)
         if not (particle[0] / self.Ax) ** 2 + (particle[2] / self.Ay) ** 2 < 1:
             return -1
         return 0
 
     cdef int radiation_track(self, double[6] particle):
         cdef double[6] r
-        cdef double* A = NULL
-        cdef double* B = NULL
-        if self.k3 != 0:
-            A = <double *>malloc(4 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(4 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            A[2] = 0.0
-            A[3] = 0.0
-            B[0] = 0.0
-            B[1] = 0.0
-            B[2] = self.k2 / 2
-            B[3] = self.k3 / 6
-            max_order = 3
-        else:
-            A = <double *>malloc(3 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(3 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            A[2] = 0.0
-            B[0] = 0.0
-            B[1] = 0.0
-            B[2] = self.k2 / 2
-            max_order = 2
         r[0] = particle[0]
         r[1] = particle[1]
         r[2] = particle[2]
@@ -185,7 +122,8 @@ cdef class Sextupole(Element):
         r[5] = -particle[4]
         r[4] = particle[5]
 
-        StrMPoleSymplectic4RadPass(<double *> &r, self.length, 0.0, A, B, max_order, self.n_slices,
+        StrMPoleSymplectic4RadPass(<double *> &r, self.length, 0.0,
+                                   &self._A[0], &self._B[0], self._max_order, self.n_slices,
                                    0.0, 0.0, 0, 0, 0.0, 0.0, 0, 0,
                                    <double *> NULL, <double *> NULL,
                                    <double *> NULL, <double *> NULL,
@@ -199,14 +137,15 @@ cdef class Sextupole(Element):
         particle[3] = r[3]
         particle[4] = -r[5]
         particle[5] = r[4]
-        free(A)
-        free(B)
         if not (particle[0] / self.Ax) ** 2 + (particle[2] / self.Ay) ** 2 < 1:
             return -1
         return 0
 
     cpdef copy(self):
-        return Sextupole(self.name, self.length, self.k2, self.k3, self.n_slices, self.Ax, self.Ay)
+        cdef Sextupole ele = Sextupole(self.name, self.length, 2.0 * self._B[2],
+                                       6.0 * self._B[3], self.n_slices, self.Ax, self.Ay)
+        ele._copy_polynom_from(self)
+        return ele
 
     cpdef linear_optics(self):
         cdef double[12] twiss0 = [self.betax, self.alphax, self.gammax, self.betay, self.alphay, self.gammay, self.etax, self.etaxp, self.etay, self.etayp, self.psix, self.psiy]
@@ -233,8 +172,8 @@ cdef class Sextupole(Element):
         ave_etax_betax = eta0 * (betax0 - alphax0 * ll + gammax0 * ll**2 / 3) + etap0 * (betax0 * ll / 2 - alphax0 * ll**2 * 2 / 3 + gammax0 * ll**3 / 4)
         ave_etax_betay = eta0 * (betay0 - alphay0 * ll + gammay0 * ll**2 / 3) + etap0 * (betay0 * ll / 2 - alphay0 * ll**2 * 2 / 3 + gammay0 * ll**3 / 4)
 
-        integrals[5] += ave_etax_betax * self.k2 * ll / 4 / pi
-        integrals[6] += - ave_etax_betay * self.k2 * ll / 4 / pi        
+        integrals[5] += ave_etax_betax * (2.0 * self._B[2]) * ll / 4 / pi
+        integrals[6] += - ave_etax_betay * (2.0 * self._B[2]) * ll / 4 / pi
         return np.array(integrals), np.array(twiss1)
 
     cpdef driving_terms(self, delta):
@@ -243,6 +182,8 @@ cdef class Sextupole(Element):
         cdef double[6] closed_orbit
         cdef double[12] twiss1
         cdef double length, b4l, b3l
+        cdef double k2 = 2.0 * self._B[2]
+        cdef double k3 = 6.0 * self._B[3]
         cdef complex h21000, h30000, h10110, h10020, h10200, jj
         cdef complex h21000j, h30000j, h10110j, h10020j, h10200j
         cdef complex  h22000, h11110, h00220, h31000, h40000, h20110, h11200, h20020, h20200, h00310, h00400
@@ -252,9 +193,10 @@ cdef class Sextupole(Element):
         n_slices = 4
         length = self.length / n_slices
         sub_slices = max(int(self.n_slices / n_slices), 1)
-        b4l = length * self.k3 / 6
-        b3l_0 = length * self.k2 / 2
-        ele_slice = Sextupole(self.name, length, self.k2, self.k3, sub_slices, self.Ax, self.Ay)
+        b4l = length * k3 / 6
+        b3l_0 = length * k2 / 2
+        ele_slice = Sextupole(self.name, length, k2, k3, sub_slices, self.Ax, self.Ay)
+        ele_slice._copy_polynom_from(self)
         closed_orbit = self.closed_orbit
         for i in range(4):
             assign_twiss(ele_slice, twiss0)
