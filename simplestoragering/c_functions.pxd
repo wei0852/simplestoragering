@@ -7,9 +7,9 @@ import time
 from .globalvars cimport pi
 from .components cimport Element
 
-cdef symplectic_track_ele(Element ele, double[6] particle)
+cdef int symplectic_track_ele(Element ele, double[6] particle) noexcept
 
-cdef radiation_track_ele(Element ele, double[6] particle)
+cdef int radiation_track_ele(Element ele, double[6] particle) noexcept
 
 cdef track_matrix(Element ele, double[6][6] matrix)
 

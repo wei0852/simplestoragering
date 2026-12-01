@@ -19,6 +19,7 @@ cdef class Quadrupole(Element):
 
     cdef void _copy_fringe_from(self, Quadrupole other) noexcept
     cdef void _zero_fringe_face(self, bint entrance) noexcept
+    cdef void _matrix(self, double[6][6] matrix) noexcept
     cdef int symplectic_track(self, double[6] particle)
     cdef int symplectic4pass(self, double[6] particle)
     cdef int radiation_track(self, double[6] particle)

@@ -111,6 +111,10 @@ cdef class Element():
         slice(n_slices: int) -> list[Elements]
         linear_optics() -> np.array([i1, i2, i3, i4, i5, xix, xiy]), 
                            np.array([betax, alphax, gammax, betay, alphay, gammay, etax, etaxp, etay, etayp, psix, psiy])
+
+    Cython subclasses override the cdef method ``_matrix(double[6][6])`` to
+    provide their transfer matrix.  ``linear_optics``, the ``matrix`` property
+    and ``line_matrix`` all use that same implementation.
     """
 
     cdef void _refresh_order(self) noexcept:
@@ -128,6 +132,13 @@ cdef class Element():
             self._A[i] = other._A[i]
             self._B[i] = other._B[i]
         self._max_order = other._max_order
+
+    cdef void _matrix(self, double[6][6] matrix) noexcept:
+        """Default transfer matrix: identity (marks, RF cavities, ...)."""
+        cdef int i, j
+        for i in range(6):
+            for j in range(6):
+                matrix[i][j] = 1.0 if i == j else 0.0
 
     @property
     def A(self):
@@ -216,7 +227,9 @@ cdef class Element():
     @property
     def matrix(self):
         """matrix with coupled effects to calculate tune and bunch distribution"""
-        return np.identity(6)
+        cdef double[6][6] matrix
+        self._matrix(matrix)
+        return np.array(matrix)
 
     @property
     def next_closed_orbit(self):
@@ -318,11 +331,6 @@ cdef class Mark(Element):
         self._record_index = 0
         self.record = 0
 
-    @property
-    def matrix(self):
-        """matrix with coupled effects to calculate tune and bunch distribution"""
-        return np.identity(6)
-
     def slice(self, n_slices: int) -> list:
         """slice component to element list, return ele_list"""
         ele_list = [self]
@@ -381,11 +389,6 @@ cdef class LineEnd(Element):
         self.name = name
         self.s = s
         self.n_slices = 1
-
-    @property
-    def matrix(self):
-        """matrix with coupled effects to calculate tune and bunch distribution"""
-        return np.identity(6)
 
     def slice(self, n_slices: int) -> list:
         return [self]

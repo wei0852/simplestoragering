@@ -79,11 +79,8 @@ cdef class Sextupole(Element):
             current_s = current_s + ele.length
         return ele_list
 
-    @property
-    def matrix(self):
-        cdef double[6][6] matrix
+    cdef void _matrix(self, double[6][6] matrix) noexcept:
         drift_matrix(matrix, self.length)
-        return np.array(matrix)
 
     cdef int symplectic_track(self, double[6] particle):
         cdef double[6] r
@@ -153,7 +150,7 @@ cdef class Sextupole(Element):
         cdef double[12] twiss1
         cdef double[6][6] matrix
 
-        drift_matrix(matrix, self.length)
+        self._matrix(matrix)
         next_twiss(matrix, twiss0, twiss1)
 
         betax0 = twiss0[0]

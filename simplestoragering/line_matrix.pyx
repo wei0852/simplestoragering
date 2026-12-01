@@ -3,40 +3,38 @@
 import numpy as np
 cimport numpy as np
 from .components cimport Element
-from .Drift cimport drift_matrix
-from .HBend cimport hbend_matrix
-from .Quadrupole cimport quad_matrix
+
 
 cpdef line_matrix(list ele_list):
     """line_matrix(ele_list: list[Element])
-    
-    return 6X6 transfer matrix"""
-    cdef double[6][6] matrix=[[1, 0, 0, 0, 0, 0], [0, 1, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0], [0, 0, 0, 1, 0, 0], [0, 0, 0, 0, 1, 0], [0, 0, 0, 0, 0, 1]]
-    for ele in ele_list:
-        ele_matrix(ele, matrix)
-    return np.array(matrix)
 
-cdef int ele_matrix(Element ele, double[6][6] matrix):
+    Return the 6x6 one-turn transfer matrix.
+
+    Each element supplies its own C-level matrix through ``Element._matrix``.
+    This keeps the periodic-solution calculation automatically in sync with the
+    element's ``linear_optics``/``matrix`` implementation, and lets new element
+    types provide a custom matrix without touching this module.
+    """
+    cdef double[6][6] matrix
     cdef double[6][6] ele_matrix
-    cdef double[6][6] temp_matrix
-    if ele.type == 'Drift' or ele.type == 'Sextupole':
-        drift_matrix(ele_matrix, ele.length)
-    elif ele.type == 'HBend':
-        hbend_matrix(ele_matrix, ele.length, ele.h, ele.theta_in, ele.theta_out, ele.k1, ele.gap, ele.fint_in, ele.fint_out)
-    elif ele.type == 'Quadrupole':
-        quad_matrix(ele_matrix, ele.length, ele.k1)
-    elif ele.type == 'Octupole':
-        drift_matrix(ele_matrix, ele.length)
-    else:
-        ele_matrix = [[1, 0, 0, 0, 0, 0], [0, 1, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0], [0, 0, 0, 1, 0, 0], [0, 0, 0, 0, 1, 0], [0, 0, 0, 0, 0, 1]]
-     
-    for i in range(6):
-        for j in range(6):
-            temp_matrix[i][j] = matrix[i][j]
+    cdef double[6][6] temp
+    cdef Element ele
+    cdef int i, j, k
 
     for i in range(6):
         for j in range(6):
-            matrix[i][j] = 0
-            for k in range(6):
-                matrix[i][j] += ele_matrix[i][k] * temp_matrix[k][j]
-    return 0
+            matrix[i][j] = 1.0 if i == j else 0.0
+
+    for ele in ele_list:
+        ele._matrix(ele_matrix)
+        # temp = matrix.copy(); matrix = ele_matrix * temp
+        for i in range(6):
+            for j in range(6):
+                temp[i][j] = matrix[i][j]
+        for i in range(6):
+            for j in range(6):
+                matrix[i][j] = 0.0
+                for k in range(6):
+                    matrix[i][j] += ele_matrix[i][k] * temp[k][j]
+
+    return np.array(matrix)

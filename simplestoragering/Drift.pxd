@@ -10,6 +10,7 @@ cimport numpy as np
 cdef class Drift(Element):
     cpdef copy(self)
 
+    cdef void _matrix(self, double[6][6] matrix) noexcept
     cdef int symplectic_track(self, double[6] particle)
     cdef int radiation_track(self, double[6] particle)
     cpdef linear_optics(self)

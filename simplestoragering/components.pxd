@@ -71,6 +71,12 @@ cdef class Element():
     cdef void _refresh_order(self) noexcept
     cdef void _copy_polynom_from(self, Element other) noexcept
 
+    # Fill ``matrix`` with the element's 6x6 transfer matrix.  Subclasses
+    # override this to provide their own (possibly nonlinear/fringe-aware)
+    # linear matrix.  Both ``linear_optics`` and ``line_matrix`` go through
+    # this single entry point, so the two calculations cannot drift apart.
+    cdef void _matrix(self, double[6][6] matrix) noexcept
+
     cdef int symplectic_track(self, double[6] particle)
     cdef int radiation_track(self, double[6] particle)
     cpdef linear_optics(self)

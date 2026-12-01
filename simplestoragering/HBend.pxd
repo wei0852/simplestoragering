@@ -13,6 +13,8 @@ cdef class HBend(Element):
     cdef public double theta_in, theta_out, gap, fint_in, fint_out
     cdef public int edge_method
 
+    cdef void _matrix(self, double[6][6] matrix) noexcept
+
     cdef int symplectic_track(self, double[6] particle)
 
     cdef int symplectic4pass(self, double[6] particle)

@@ -10,14 +10,16 @@ from .components cimport Element
 cdef extern from "<math.h>":
     double atan(double x)
 
-cdef symplectic_track_ele(Element ele, double[6] particle):
+cdef int symplectic_track_ele(Element ele, double[6] particle) noexcept:
+    cdef int flag
     flag = ele.symplectic_track(particle)
     if flag == -1:
         return -1
     else:
         return 0
 
-cdef radiation_track_ele(Element ele, double[6] particle):
+cdef int radiation_track_ele(Element ele, double[6] particle) noexcept:
+    cdef int flag
     flag = ele.radiation_track(particle)
     if flag == -1:
         return -1

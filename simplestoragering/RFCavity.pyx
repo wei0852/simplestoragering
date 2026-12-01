@@ -27,10 +27,6 @@ cdef class RFCavity(Element):
         self.phase = phase
         self.enable = 1
 
-    @property
-    def matrix(self):  #TODO
-        return np.identity(6)
-
     cdef int symplectic_track(self, double[6] particle):
         if not self.enable:
             return 0

@@ -71,11 +71,9 @@ cdef class HBend(Element):
     def theta(self):
         return self.h * self.length
 
-    @property
-    def matrix(self):
-        cdef double[6][6] matrix
-        hbend_matrix(matrix, self.length, self.h, self.theta_in, self.theta_out, self._B[1], self.gap, self.fint_in, self.fint_out)
-        return np.array(matrix)
+    cdef void _matrix(self, double[6][6] matrix) noexcept:
+        hbend_matrix(matrix, self.length, self.h, self.theta_in, self.theta_out,
+                     self._B[1], self.gap, self.fint_in, self.fint_out)
 
     cdef int symplectic_track(self, double[6] particle):
         # The SAMM map is only valid for a normal quadrupole/dipole body.
@@ -348,7 +346,7 @@ cdef class HBend(Element):
         cdef double[6][6] matrix
         cdef double[7] integrals=[0, 0, 0, 0, 0, 0, 0]
         cdef double[12] twiss1
-        hbend_matrix(matrix, self.length, self.h, self.theta_in, self.theta_out, self._B[1], self.gap, self.fint_in, self.fint_out)
+        self._matrix(matrix)
         next_twiss(matrix, twiss0, twiss1)
         self.__radiation_integrals(self.length, integrals, twiss0, twiss1)
         return np.array(integrals), np.array(twiss1)

@@ -172,11 +172,8 @@ cdef class Quadrupole(Element):
             current_s = current_s + ele.length
         return ele_list
 
-    @property
-    def matrix(self):
-        cdef double[6][6] matrix
+    cdef void _matrix(self, double[6][6] matrix) noexcept:
         quad_matrix(matrix, self.length, self._B[1])
-        return np.array(matrix)
 
     cdef int symplectic_track(self, double[6] particle):
         # The SAMM map is only valid for a pure normal quadrupole without
@@ -352,7 +349,7 @@ cdef class Quadrupole(Element):
         cdef double[6][6] matrix
         # TODO: linear optics with fringe 
 
-        quad_matrix(matrix, self.length, self._B[1])
+        self._matrix(matrix)
         next_twiss(matrix, twiss0, twiss1)
         betax0 = twiss0[0]
         betaz0 = twiss0[3]

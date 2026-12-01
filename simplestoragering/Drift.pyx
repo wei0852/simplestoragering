@@ -53,15 +53,12 @@ cdef class Drift(Element):
         cdef double[12] twiss=[self.betax, self.alphax, self.gammax, self.betay, self.alphay, self.gammay, self.etax, self.etaxp, self.etay, self.etayp, self.psix, self.psiy]        
         cdef double[6][6] matrix
         cdef double[12] twiss1
-        drift_matrix(matrix, self.length)
+        self._matrix(matrix)
         next_twiss(matrix, twiss, twiss1)
         return np.zeros(7), np.array(twiss1)
 
-    @property
-    def matrix(self):
-        cdef double[6][6] matrix
+    cdef void _matrix(self, double[6][6] matrix) noexcept:
         drift_matrix(matrix, self.length)
-        return np.array(matrix)
 
     cdef int symplectic_track(self, double[6] particle):
         cdef double x0, y0, z0, ds, d1_square, d1
