@@ -163,7 +163,7 @@ class CSLattice(object):
                                     * self.length / refenergy / 299792458) ** 0.5 / 2 / pi
                 self.sigma_z = self.sigma_e * fabs(self.etap) * self.length / (2 * pi * self.nuz)
 
-    def _track_matrix(self, delta=0.0, matrix_precision=1e-9, resdl_limit=1e-12, verbose=True):
+    def _track_matrix(self, delta=0.0, matrix_precision=1e-9, resdl_limit=1e-12):
         """Compute the one-period transfer matrix by tracking nearby particles."""
         cdef double[6] particle0, particle1, particle2, particle3, particle4, particle5
         cdef double precision
@@ -228,7 +228,7 @@ class CSLattice(object):
             iter_times += 1
         return matrix
 
-    def periodic_matrix(self, delta=0.0, use_tracking=False, matrix_precision=1e-9, resdl_limit=1e-12, verbose=True):
+    def periodic_matrix(self, delta=0.0, use_tracking=False, matrix_precision=1e-9, resdl_limit=1e-12):
         """periodic_matrix(self, delta=0.0, use_tracking=False, ...) -> np.ndarray
 
         Return the 6x6 one-period transfer matrix used by the periodic solution.
@@ -238,7 +238,7 @@ class CSLattice(object):
         numerically by tracking nearby particles instead.
         """
         if delta != 0 or use_tracking:
-            return self._track_matrix(delta, matrix_precision, resdl_limit, verbose)
+            return self._track_matrix(delta, matrix_precision, resdl_limit)
         return line_matrix(self.elements)
 
     def _the_periodic_solution(self, delta=0.0, use_tracking=False):
