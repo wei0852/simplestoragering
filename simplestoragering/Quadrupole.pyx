@@ -173,6 +173,11 @@ cdef class Quadrupole(Element):
         return ele_list
 
     cdef void _matrix(self, double[6][6] matrix) noexcept:
+        # Fringe fields are nonlinear maps; use tracking to linearize them
+        # around the current closed orbit (zero for line_matrix).
+        if self.FringeQuadEntrance != 0 or self.FringeQuadExit != 0:
+            if track_matrix(self, matrix) == 0:
+                return
         quad_matrix(matrix, self.length, self._B[1])
 
     cdef int symplectic_track(self, double[6] particle):

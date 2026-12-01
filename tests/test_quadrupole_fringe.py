@@ -119,13 +119,14 @@ def test_fringe_prevents_samm_fast_path_for_single_slice():
     assert np.max(np.abs(out0 - out1)) > 1e-10
 
 
-def test_hoa7ba_q1_fringe_tune_benchmark(HOA7BA):
+@pytest.mark.parametrize('optics', ['linear_optics', 'off_momentum_optics'])
+def test_hoa7ba_q1_fringe_tune_benchmark(HOA7BA, optics):
     """Reference tunes for the HOA7BA Q1 quadrupole fringe model.
 
     The fringe integrals below are the elegant values for the Q1 family.
-    ``off_momentum_optics(delta=0)`` uses tracked 4D periodic solutions, so
-    this test also serves as a regression benchmark for the fringe tracking
-    path.
+    Both the element-matrix path (``linear_optics``) and the tracked 4D
+    periodic-solution path (``off_momentum_optics(delta=0)``) must reproduce
+    the same fractional tunes.
     """
     ring = copy.deepcopy(HOA7BA)
     ring.RFCavity.enable = False
@@ -140,7 +141,10 @@ def test_hoa7ba_q1_fringe_tune_benchmark(HOA7BA):
 
     assert n_fringe > 0
 
-    ring.off_momentum_optics(delta=0.0)
+    if optics == 'linear_optics':
+        ring.linear_optics()
+    else:
+        ring.off_momentum_optics(delta=0.0)
     fractional = np.array([
         ring.nux - np.floor(ring.nux),
         ring.nuy - np.floor(ring.nuy),

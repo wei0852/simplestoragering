@@ -26,6 +26,8 @@ cpdef line_matrix(list ele_list):
             matrix[i][j] = 1.0 if i == j else 0.0
 
     for ele in ele_list:
+        for j in range(6):
+            ele.closed_orbit[j] = 0.0
         ele._matrix(ele_matrix)
         # temp = matrix.copy(); matrix = ele_matrix * temp
         for i in range(6):
