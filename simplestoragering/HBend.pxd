@@ -12,7 +12,14 @@ cimport cython
 cdef class HBend(Element):
     cdef public double theta_in, theta_out, gap, fint_in, fint_out
     cdef public int edge_method
+    cdef public int FringeQuadEntrance, FringeQuadExit
+    cdef double _fringeIntM0[5]
+    cdef double _fringeIntP0[5]
+    cdef bint _has_fringeIntM0
+    cdef bint _has_fringeIntP0
 
+    cdef void _copy_fringe_from(self, HBend other) noexcept
+    cdef void _zero_fringe_face(self, bint entrance) noexcept
     cdef void _matrix(self, double[6][6] matrix) noexcept
 
     cdef int symplectic_track(self, double[6] particle)

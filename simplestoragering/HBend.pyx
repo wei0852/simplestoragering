@@ -37,7 +37,7 @@ cdef extern from "atintegrators.h":
 
 
 cdef class HBend(Element):
-    """HBend(name: str = None, length: float = 0, theta: float = 0, theta_in: float = 0, theta_out: float = 0, k1: float = 0, gap: double = 0, fint_in: float = 0.5, fint_out: float = 0.5, n_slices: int = 10, Ax: float = 10, Ay: float = 10)
+    """HBend(name: str = None, length: float = 0, theta: float = 0, theta_in: float = 0, theta_out: float = 0, k1: float = 0, gap: double = 0, fint_in: float = 0.5, fint_out: float = 0.5, n_slices: int = 10, Ax: float = 10, Ay: float = 10, FringeQuadEntrance: int = 0, FringeQuadExit: int = 0, fringeIntM0=None, fringeIntP0=None)
     
     horizontal Bend.
 
@@ -47,10 +47,23 @@ cdef class HBend(Element):
      *     method 2 SOLEIL close to second order of Brown
      *     method 3 THOMX
      */
+
+    FringeQuadEntrance / FringeQuadExit:
+        0: no multipole fringe;
+        1: nonlinear multipole fringe;
+        2: elegant linear fringe, requiring fringeIntM0 and fringeIntP0,
+           with nonlinear multipole fringe fallback when they are absent.
+
+    fringeIntM0 / fringeIntP0:
+        Optional length-5 sequences of quadrupole fringe integrals,
+        normalized by K1:
+            fringeIntM0 = [I0M, I1M, I2M, I3M, LAMBDA2M]
+            fringeIntP0 = [I0P, I1P, I2P, I3P, LAMBDA2P]
     """
 
     def __init__(self, name: str = None, length: float = 0, theta: float = 0, theta_in: float = 0, theta_out: float = 0,
-                 k1: float = 0, gap: float = 0, fint_in: float = 0.5, fint_out: float = 0.5, n_slices: int = 10, k2: float = 0, k3: float = 0, edge_method: int = 2, Ax: float = 10, Ay: float = 10):
+                 k1: float = 0, gap: float = 0, fint_in: float = 0.5, fint_out: float = 0.5, n_slices: int = 10, k2: float = 0, k3: float = 0, edge_method: int = 2, Ax: float = 10, Ay: float = 10,
+                 FringeQuadEntrance: int = 0, FringeQuadExit: int = 0, fringeIntM0=None, fringeIntP0=None):
         self.name = name
         self.length = length
         self.h = theta / self.length
@@ -66,12 +79,89 @@ cdef class HBend(Element):
         self.edge_method = edge_method
         self.Ax = Ax
         self.Ay = Ay
+        self.FringeQuadEntrance = FringeQuadEntrance
+        self.FringeQuadExit = FringeQuadExit
+        self.fringeIntM0 = fringeIntM0
+        self.fringeIntP0 = fringeIntP0
 
     @property
     def theta(self):
         return self.h * self.length
 
+    cdef void _copy_fringe_from(self, HBend other) noexcept:
+        cdef int i
+        self.FringeQuadEntrance = other.FringeQuadEntrance
+        self.FringeQuadExit = other.FringeQuadExit
+        self._has_fringeIntM0 = other._has_fringeIntM0
+        self._has_fringeIntP0 = other._has_fringeIntP0
+        for i in range(5):
+            self._fringeIntM0[i] = other._fringeIntM0[i]
+            self._fringeIntP0[i] = other._fringeIntP0[i]
+
+    cdef void _zero_fringe_face(self, bint entrance) noexcept:
+        """Null the fringe integrals of one face without touching the flags."""
+        cdef int i
+        if entrance:
+            if self._has_fringeIntM0:
+                for i in range(5):
+                    self._fringeIntM0[i] = 0.0
+        else:
+            if self._has_fringeIntP0:
+                for i in range(5):
+                    self._fringeIntP0[i] = 0.0
+
+    @property
+    def fringeIntM0(self):
+        """Entrance fringe integrals [I0M, I1M, I2M, I3M, LAMBDA2M], or None."""
+        if not self._has_fringeIntM0:
+            return None
+        return tuple(self._fringeIntM0[i] for i in range(5))
+
+    @fringeIntM0.setter
+    def fringeIntM0(self, values):
+        cdef int i
+        cdef list seq
+        if values is None:
+            self._has_fringeIntM0 = 0
+            for i in range(5):
+                self._fringeIntM0[i] = 0.0
+            return
+        seq = list(values)
+        if len(seq) != 5:
+            raise ValueError("fringeIntM0 must have length 5")
+        for i in range(5):
+            self._fringeIntM0[i] = seq[i]
+        self._has_fringeIntM0 = 1
+
+    @property
+    def fringeIntP0(self):
+        """Exit fringe integrals [I0P, I1P, I2P, I3P, LAMBDA2P], or None."""
+        if not self._has_fringeIntP0:
+            return None
+        return tuple(self._fringeIntP0[i] for i in range(5))
+
+    @fringeIntP0.setter
+    def fringeIntP0(self, values):
+        cdef int i
+        cdef list seq
+        if values is None:
+            self._has_fringeIntP0 = 0
+            for i in range(5):
+                self._fringeIntP0[i] = 0.0
+            return
+        seq = list(values)
+        if len(seq) != 5:
+            raise ValueError("fringeIntP0 must have length 5")
+        for i in range(5):
+            self._fringeIntP0[i] = seq[i]
+        self._has_fringeIntP0 = 1
+
     cdef void _matrix(self, double[6][6] matrix) noexcept:
+        # Fringe fields are nonlinear maps; use tracking to linearize them
+        # around the current closed orbit (zero for line_matrix).
+        if self.FringeQuadEntrance != 0 or self.FringeQuadExit != 0:
+            if track_matrix(self, matrix) == 0:
+                return
         hbend_matrix(matrix, self.length, self.h, self.theta_in, self.theta_out,
                      self._B[1], self.gap, self.fint_in, self.fint_out)
 
@@ -79,7 +169,8 @@ cdef class HBend(Element):
         # The SAMM map is only valid for a normal quadrupole/dipole body.
         # Any skew or higher-order component must use the atintegrator.
         if (self.n_slices > 1 or self._max_order > 1
-                or self._B[0] != 0 or self._A[0] != 0 or self._A[1] != 0):
+                or self._B[0] != 0 or self._A[0] != 0 or self._A[1] != 0
+                or self.FringeQuadEntrance != 0 or self.FringeQuadExit != 0):
             return self.symplectic4pass(particle)
         # else use faster method (SAMM)
         x0 = particle[0]
@@ -189,6 +280,12 @@ cdef class HBend(Element):
 
     cdef int symplectic4pass(self, double[6] particle):
         cdef double[6] r
+        cdef double* fringeIntM0 = NULL
+        cdef double* fringeIntP0 = NULL
+        if self._has_fringeIntM0:
+            fringeIntM0 = &self._fringeIntM0[0]
+        if self._has_fringeIntP0:
+            fringeIntP0 = &self._fringeIntP0[0]
         r[0] = particle[0]
         r[1] = particle[1]
         r[2] = particle[2]
@@ -200,8 +297,8 @@ cdef class HBend(Element):
                                 self.theta_in, self.theta_out,
                                 self.edge_method, self.edge_method,
                                 self.gap * self.fint_in, self.gap * self.fint_out,
-                                0, 0,
-                                <double *> NULL, <double *> NULL,
+                                self.FringeQuadEntrance, self.FringeQuadExit,
+                                fringeIntM0, fringeIntP0,
                                 <double *> NULL, <double *> NULL,
                                 <double *> NULL, <double *> NULL,
                                 <double *> NULL, <double *> NULL,
@@ -218,6 +315,12 @@ cdef class HBend(Element):
 
     cdef int radiation_track(self, double[6] particle):
         cdef double[6] r
+        cdef double* fringeIntM0 = NULL
+        cdef double* fringeIntP0 = NULL
+        if self._has_fringeIntM0:
+            fringeIntM0 = &self._fringeIntM0[0]
+        if self._has_fringeIntP0:
+            fringeIntP0 = &self._fringeIntP0[0]
         r[0] = particle[0]
         r[1] = particle[1]
         r[2] = particle[2]
@@ -230,8 +333,8 @@ cdef class HBend(Element):
                                    self.theta_in, self.theta_out,
                                    self.edge_method, self.edge_method,
                                    self.gap * self.fint_in, self.gap * self.fint_out,
-                                   0, 0,
-                                   <double *> NULL, <double *> NULL,
+                                   self.FringeQuadEntrance, self.FringeQuadExit,
+                                   fringeIntM0, fringeIntP0,
                                    <double *> NULL, <double *> NULL,
                                    <double *> NULL, <double *> NULL,
                                    <double *> NULL, <double *> NULL,
@@ -338,6 +441,7 @@ cdef class HBend(Element):
                                2.0 * self._B[2], 6.0 * self._B[3], self.edge_method,
                                self.Ax, self.Ay)
         ele._copy_polynom_from(self)
+        ele._copy_fringe_from(self)
         return ele
     
     @cython.cdivision(True)
@@ -369,6 +473,7 @@ cdef class HBend(Element):
         if n_slices == 1:
             ele = HBend(self.name, self.length, self.theta, self.theta_in, self.theta_out, k1, self.gap, self.fint_in, self.fint_out, self.n_slices, k2, k3, self.edge_method, self.Ax, self.Ay)
             ele._copy_polynom_from(self)
+            ele._copy_fringe_from(self)
             ele.s = current_s
             assign_twiss(ele, twiss0)
             return [ele]
@@ -376,10 +481,12 @@ cdef class HBend(Element):
         sub_slices = max(int(self.n_slices / n_slices), 1)
         ele = HBend(self.name, self.length, self.theta, self.theta_in, self.theta_out, k1, self.gap, self.fint_in, self.fint_out, self.n_slices, k2, k3, self.edge_method, self.Ax, self.Ay)
         ele._copy_polynom_from(self)
+        ele._copy_fringe_from(self)
         ele.length = length
         ele.n_slices = sub_slices
         ele.theta_out = 0.0
         ele.fint_out = 0.0
+        ele._zero_fringe_face(False)
         ele.s = current_s
         assign_twiss(ele, twiss0)
         track_matrix(ele, matrix)
@@ -393,12 +500,15 @@ cdef class HBend(Element):
         for i in range(n_slices - 2):
             ele = HBend(self.name, self.length, self.theta, self.theta_in, self.theta_out, k1, self.gap, self.fint_in, self.fint_out, self.n_slices, k2, k3, self.edge_method, self.Ax, self.Ay)
             ele._copy_polynom_from(self)
+            ele._copy_fringe_from(self)
             ele.length = length
             ele.n_slices = sub_slices
             ele.theta_in = 0.0
             ele.fint_in = 0.0
             ele.theta_out = 0.0
             ele.fint_out = 0.0
+            ele._zero_fringe_face(True)
+            ele._zero_fringe_face(False)
             ele.closed_orbit = closed_orbit
             ele.s = current_s
             assign_twiss(ele, twiss0)
@@ -412,10 +522,12 @@ cdef class HBend(Element):
         length = self.length + self.s - current_s
         ele = HBend(self.name, self.length, self.theta, self.theta_in, self.theta_out, k1, self.gap, self.fint_in, self.fint_out, self.n_slices, k2, k3, self.edge_method, self.Ax, self.Ay)
         ele._copy_polynom_from(self)
+        ele._copy_fringe_from(self)
         ele.length = length
         ele.n_slices = sub_slices
         ele.theta_in = 0.0
         ele.fint_in = 0.0
+        ele._zero_fringe_face(True)
         ele.closed_orbit = closed_orbit
         ele.s = current_s
         assign_twiss(ele, twiss0)
