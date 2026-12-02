@@ -7,11 +7,17 @@ import numpy as np
 class HBend(Element):
     """Horizontal bend.
 
+    ``FringeBendEntrance``/``FringeBendExit`` are the actual per-face bend
+    fringe flags.  ``edge_method`` is a synchronous alias: setting it updates
+    both faces, and reading it returns ``-1`` when the two faces differ.
+
     ``fringeIntM0``/``fringeIntP0`` are length-5 sequences of
     [I0, I1, I2, I3, LAMBDA2] quadrupole fringe integrals for the M and P
     faces, respectively.
     """
 
+    FringeBendEntrance: int
+    FringeBendExit: int
     FringeQuadEntrance: int
     FringeQuadExit: int
     # fringeIntM0: [I0M, I1M, I2M, I3M, LAMBDA2M]
@@ -24,5 +30,7 @@ class HBend(Element):
                  n_slices: int = 10, k2: float = 0, k3: float = 0, edge_method: int = 2, Ax: float = 10, Ay: float = 10,
                  FringeQuadEntrance: int = 0, FringeQuadExit: int = 0,
                  fringeIntM0: Optional[Sequence[float]] = None,
-                 fringeIntP0: Optional[Sequence[float]] = None) -> None:...
+                 fringeIntP0: Optional[Sequence[float]] = None,
+                 FringeBendEntrance: Optional[int] = None,
+                 FringeBendExit: Optional[int] = None) -> None:...
     def driving_terms(self, delta) -> np.ndarray:...

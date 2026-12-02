@@ -76,15 +76,22 @@ cdef class Quadrupole(Element):
             self._fringeIntM0[i] = other._fringeIntM0[i]
             self._fringeIntP0[i] = other._fringeIntP0[i]
 
-    cdef void _zero_fringe_face(self, bint entrance) noexcept:
-        """Null the fringe integrals of one face without touching the flags."""
+    cdef void _zero_fringe_face(self, bint entrance, bint zero_integrals=True) noexcept:
+        """Disable one face by zeroing its flag (and optionally its integrals).
+
+        Method 2 uses both integral arrays for either face, so the outer
+        entrance/exit faces of a slice must keep their arrays even when the
+        opposite face is disabled.  Fully internal faces zero both.
+        """
         cdef int i
         if entrance:
-            if self._has_fringeIntM0:
+            self.FringeQuadEntrance = 0
+            if zero_integrals and self._has_fringeIntM0:
                 for i in range(5):
                     self._fringeIntM0[i] = 0.0
         else:
-            if self._has_fringeIntP0:
+            self.FringeQuadExit = 0
+            if zero_integrals and self._has_fringeIntP0:
                 for i in range(5):
                     self._fringeIntP0[i] = 0.0
 
@@ -154,12 +161,14 @@ cdef class Quadrupole(Element):
             ele._copy_fringe_from(self)
             if n_slices > 1:
                 if i == 0:
-                    ele._zero_fringe_face(False)   # no exit fringe at inner face
+                    # Outer entrance face stays active, so keep both integral
+                    # arrays: method 2 uses M and P for either face.
+                    ele._zero_fringe_face(False, False)
                 elif i == n_slices - 1:
-                    ele._zero_fringe_face(True)    # no entrance fringe at inner face
+                    ele._zero_fringe_face(True, False)
                 else:
-                    ele._zero_fringe_face(True)
-                    ele._zero_fringe_face(False)
+                    ele._zero_fringe_face(True, True)
+                    ele._zero_fringe_face(False, True)
             ele.s = current_s
             assign_twiss(ele, twiss0)
             track_matrix(ele, matrix)
@@ -407,16 +416,15 @@ cdef class Quadrupole(Element):
         ele_slice._copy_polynom_from(self)
         closed_orbit = self.closed_orbit
         for i in range(4):
-            # Keep the lattice-wide fringe flags, but disable fringe integrals
-            # on the internal faces of the four integration slices.
+            # Disable the internal faces of the four integration slices.
             ele_slice._copy_fringe_from(self)
             if i == 0:
-                ele_slice._zero_fringe_face(False)
+                ele_slice._zero_fringe_face(False, False)
             elif i == 3:
-                ele_slice._zero_fringe_face(True)
+                ele_slice._zero_fringe_face(True, False)
             else:
-                ele_slice._zero_fringe_face(True)
-                ele_slice._zero_fringe_face(False)
+                ele_slice._zero_fringe_face(True, True)
+                ele_slice._zero_fringe_face(False, True)
             assign_twiss(ele_slice, twiss0)
             ele_slice.closed_orbit = closed_orbit
             xco = closed_orbit[0]
