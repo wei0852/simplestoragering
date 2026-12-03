@@ -1,31 +1,21 @@
-#include "atconstants.h"
-#include "driftkick.c"  	/* fastdrift.c, strthinkick.c */
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Derived from Accelerator Toolbox (https://github.com/atcollab/at),
+ * Copyright 2024 the Accelerator Toolbox Developers.
+ * Licensed under the Apache License, Version 2.0.
+ * See LICENSE in this directory.
+ *
+ * Modified for simplestoragering.
+ */
 
-void StrMPoleSymplectic4Pass(double *r, double le, double *A, double *B,
-        int max_order, int num_int_steps)
-{
-    double SL = le/num_int_steps;
-    double L1 = SL*DRIFT1;
-    double L2 = SL*DRIFT2;
-    double K1 = SL*KICK1;
-    double K2 = SL*KICK2;
-    double B0 = B[0];
-    double A0 = A[0];
+#define MAGNET_PASS StrMPoleSymplectic4Pass
+#define INTEGRATOR_4
 
-    int m;
-    double p_norm, NormL1, NormL2;
-    /* Check for change of reference momentum */
-    p_norm = 1.0/(1.0+r[4]);
-    NormL1 = L1*p_norm;
-    NormL2 = L2*p_norm;
-    /* integrator */
-    for (m=0; m < num_int_steps; m++) { /* Loop over slices */
-        fastdrift(r, NormL1);
-        strthinkick(r, A, B, K1, max_order);
-        fastdrift(r, NormL2);
-        strthinkick(r, A, B, K2, max_order);
-        fastdrift(r, NormL2);
-        strthinkick(r, A, B, K1, max_order);
-        fastdrift(r, NormL1);
-    }
-}
+#include "drift_expanded.h"    /* drift */
+#include "kick_kn.h"  /* kick */
+#include "straight_multipole.h"
+
+#include "magnet_template.h"
+
+#include "magnet_export.h"

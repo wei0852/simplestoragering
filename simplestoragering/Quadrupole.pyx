@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 # cython: language_level=3
+# distutils: sources = simplestoragering/atintegrators/StrMPoleSymplectic4Pass.c simplestoragering/atintegrators/StrMPoleSymplectic4RadPass.c
 from .components cimport Element, assign_twiss
 from .globalvars cimport Cr, refgamma, refbeta, pi
 from .exceptions import ParticleLost
@@ -7,26 +8,51 @@ from .c_functions cimport next_twiss, track_matrix
 import numpy as np
 cimport numpy as np
 from libc.math cimport sqrt, cos, sin, sinh, cosh
-from libc.stdlib cimport malloc, free
 
 
-cdef extern from "StrMPoleSymplectic4Pass.c":
-    void StrMPoleSymplectic4Pass(double *r, double le, double *A, double *B,
-        int max_order, int num_int_steps)
+cdef extern from "atintegrators.h":
+    void StrMPoleSymplectic4Pass(double *r, double le, double bending_angle,
+        double *A, double *B, int max_order, int num_int_steps,
+        double entrance_angle, double exit_angle,
+        int FringeBendEntrance, int FringeBendExit,
+        double gK_entrance, double gK_exit,
+        int FringeQuadEntrance, int FringeQuadExit,
+        double *fringeIntM0, double *fringeIntP0,
+        double *T1, double *T2, double *R1, double *R2,
+        double *RApertures, double *EApertures,
+        double scaling, int num_particles)
 
-cdef extern from "StrMPoleSymplectic4RadPass.c":
-    void StrMPoleSymplectic4RadPass(double *r, double le, double *A, double *B,
-        int max_order, int num_int_steps,
-        double gamma, 
-        double *bdiff)
+    void StrMPoleSymplectic4RadPass(double *r, double le, double bending_angle,
+        double *A, double *B, int max_order, int num_int_steps,
+        double entrance_angle, double exit_angle,
+        int FringeBendEntrance, int FringeBendExit,
+        double gK_entrance, double gK_exit,
+        int FringeQuadEntrance, int FringeQuadExit,
+        double *fringeIntM0, double *fringeIntP0,
+        double *T1, double *T2, double *R1, double *R2,
+        double *RApertures, double *EApertures,
+        double scaling, double gamma0, double *bdiff,
+        int num_particles)
 
 cdef class Quadrupole(Element):
-    """Quadrupole(name: str = None, length: float = 0, k1: float = 0, k2: float = 0, k3: float = 0, n_slices: int = 10, Ax: float = 10, Ay: float = 10)
-    
-    normal.
+    """Quadrupole(name: str = None, length: float = 0, k1: float = 0, k2: float = 0, k3: float = 0, n_slices: int = 10, Ax: float = 10, Ay: float = 10, FringeQuadEntrance: int = 0, FringeQuadExit: int = 0, fringeIntM0=None, fringeIntP0=None)
+
+    normal quadrupole.
+
+    FringeQuadEntrance / FringeQuadExit:
+        0: no fringe;
+        1: nonlinear multipole fringe;
+        2: elegant linear fringe, requiring fringeIntM0 and fringeIntP0,
+           with nonlinear multipole fringe fallback when they are absent.
+
+    fringeIntM0 / fringeIntP0:
+        Optional length-5 sequences of fringe integrals, normalized by K1:
+            fringeIntM0 = [I0M, I1M, I2M, I3M, LAMBDA2M]
+            fringeIntP0 = [I0P, I1P, I2P, I3P, LAMBDA2P]
     """
 
-    def __init__(self, name: str = None, length: float = 0, k1: float = 0, k2: float = 0, k3: float = 0, n_slices: int = 10, Ax: float = 10, Ay: float = 10):
+    def __init__(self, name: str = None, length: float = 0, k1: float = 0, k2: float = 0, k3: float = 0, n_slices: int = 10, Ax: float = 10, Ay: float = 10,
+                 FringeQuadEntrance: int = 0, FringeQuadExit: int = 0, fringeIntM0=None, fringeIntP0=None):
         self.name = name
         self.length = length
         self.k1 = k1
@@ -35,6 +61,85 @@ cdef class Quadrupole(Element):
         self.n_slices = n_slices
         self.Ax = Ax
         self.Ay = Ay
+        self.FringeQuadEntrance = FringeQuadEntrance
+        self.FringeQuadExit = FringeQuadExit
+        self.fringeIntM0 = fringeIntM0
+        self.fringeIntP0 = fringeIntP0
+
+    cdef void _copy_fringe_from(self, Quadrupole other) noexcept:
+        cdef int i
+        self.FringeQuadEntrance = other.FringeQuadEntrance
+        self.FringeQuadExit = other.FringeQuadExit
+        self._has_fringeIntM0 = other._has_fringeIntM0
+        self._has_fringeIntP0 = other._has_fringeIntP0
+        for i in range(5):
+            self._fringeIntM0[i] = other._fringeIntM0[i]
+            self._fringeIntP0[i] = other._fringeIntP0[i]
+
+    cdef void _zero_fringe_face(self, bint entrance, bint zero_integrals=True) noexcept:
+        """Disable one face by zeroing its flag (and optionally its integrals).
+
+        Method 2 uses both integral arrays for either face, so the outer
+        entrance/exit faces of a slice must keep their arrays even when the
+        opposite face is disabled.  Fully internal faces zero both.
+        """
+        cdef int i
+        if entrance:
+            self.FringeQuadEntrance = 0
+            if zero_integrals and self._has_fringeIntM0:
+                for i in range(5):
+                    self._fringeIntM0[i] = 0.0
+        else:
+            self.FringeQuadExit = 0
+            if zero_integrals and self._has_fringeIntP0:
+                for i in range(5):
+                    self._fringeIntP0[i] = 0.0
+
+    @property
+    def fringeIntM0(self):
+        """Entrance fringe integrals [I0M, I1M, I2M, I3M, LAMBDA2M], or None."""
+        if not self._has_fringeIntM0:
+            return None
+        return tuple(self._fringeIntM0[i] for i in range(5))
+
+    @fringeIntM0.setter
+    def fringeIntM0(self, values):
+        cdef int i
+        cdef list seq
+        if values is None:
+            self._has_fringeIntM0 = 0
+            for i in range(5):
+                self._fringeIntM0[i] = 0.0
+            return
+        seq = list(values)
+        if len(seq) != 5:
+            raise ValueError("fringeIntM0 must have length 5")
+        for i in range(5):
+            self._fringeIntM0[i] = seq[i]
+        self._has_fringeIntM0 = 1
+
+    @property
+    def fringeIntP0(self):
+        """Exit fringe integrals [I0P, I1P, I2P, I3P, LAMBDA2P], or None."""
+        if not self._has_fringeIntP0:
+            return None
+        return tuple(self._fringeIntP0[i] for i in range(5))
+
+    @fringeIntP0.setter
+    def fringeIntP0(self, values):
+        cdef int i
+        cdef list seq
+        if values is None:
+            self._has_fringeIntP0 = 0
+            for i in range(5):
+                self._fringeIntP0[i] = 0.0
+            return
+        seq = list(values)
+        if len(seq) != 5:
+            raise ValueError("fringeIntP0 must have length 5")
+        for i in range(5):
+            self._fringeIntP0[i] = seq[i]
+        self._has_fringeIntP0 = 1
 
     def slice(self, n_slices: int, delta=0.0) -> list:
         cdef double[12] twiss0 = [self.betax, self.alphax, self.gammax, self.betay, self.alphay, self.gammay, self.etax, self.etaxp, self.etay, self.etayp, self.psix, self.psiy]
@@ -42,13 +147,28 @@ cdef class Quadrupole(Element):
         cdef double[6][6] matrix
         cdef double[6] closed_orbit
         cdef double current_s, length
+        cdef double k1 = self._B[1]
+        cdef double k2 = 2.0 * self._B[2]
+        cdef double k3 = 6.0 * self._B[3]
         ele_list = []
         current_s = self.s
         length = self.length / n_slices
         sub_slices = max(int(self.n_slices / n_slices), 1)
         closed_orbit = self.closed_orbit
         for i in range(n_slices):
-            ele = Quadrupole(self.name, length, self.k1, self.k2, self.k3, sub_slices, self.Ax, self.Ay)
+            ele = Quadrupole(self.name, length, k1, k2, k3, sub_slices, self.Ax, self.Ay)
+            ele._copy_polynom_from(self)
+            ele._copy_fringe_from(self)
+            if n_slices > 1:
+                if i == 0:
+                    # Outer entrance face stays active, so keep both integral
+                    # arrays: method 2 uses M and P for either face.
+                    ele._zero_fringe_face(False, False)
+                elif i == n_slices - 1:
+                    ele._zero_fringe_face(True, False)
+                else:
+                    ele._zero_fringe_face(True, True)
+                    ele._zero_fringe_face(False, True)
             ele.s = current_s
             assign_twiss(ele, twiss0)
             track_matrix(ele, matrix)
@@ -61,14 +181,21 @@ cdef class Quadrupole(Element):
             current_s = current_s + ele.length
         return ele_list
 
-    @property
-    def matrix(self):
-        cdef double[6][6] matrix
-        quad_matrix(matrix, self.length, self.k1)
-        return np.array(matrix)
+    cdef void _matrix(self, double[6][6] matrix) noexcept:
+        # Fringe fields are nonlinear maps; use tracking to linearize them
+        # around the current closed orbit (zero for line_matrix).
+        if self.FringeQuadEntrance != 0 or self.FringeQuadExit != 0:
+            if track_matrix(self, matrix) == 0:
+                return
+        quad_matrix(matrix, self.length, self._B[1])
 
     cdef int symplectic_track(self, double[6] particle):
-        if self.n_slices > 1 or self.k2 != 0 or self.k3 != 0:
+        # The SAMM map is only valid for a pure normal quadrupole without
+        # fringe fields.  Any skew, dipole, higher-order or fringe component
+        # must go through the atintegrator.
+        if (self.n_slices > 1 or self._max_order > 1
+                or self._B[0] != 0 or self._A[0] != 0 or self._A[1] != 0
+                or self.FringeQuadEntrance != 0 or self.FringeQuadExit != 0):
             return self.symplectic4pass(particle)
         # else use faster method (SAMM)
         x0 = particle[0]
@@ -80,7 +207,7 @@ cdef class Quadrupole(Element):
         beta0 = refbeta
 
         ds = self.length
-        k1 = self.k1
+        k1 = self._B[1]
         d1_square = 1 + 2 * dp0 / beta0 + dp0 * dp0
         if d1_square <= 0:
             return -1
@@ -155,57 +282,27 @@ cdef class Quadrupole(Element):
 
     cdef int symplectic4pass(self, double[6] particle):
         cdef double[6] r
-        cdef double* A = NULL
-        cdef double* B = NULL
-        if self.k3 != 0:
-            A = <double *>malloc(4 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(4 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            A[2] = 0.0
-            A[3] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            B[2] = self.k2 / 2
-            B[3] = self.k3 / 6
-            max_order = 3
-        elif self.k2 != 0:
-            A = <double *>malloc(3 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(3 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            A[2] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            B[2] = self.k2 / 2
-            max_order = 2
-        else:
-            A = <double *>malloc(2 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(2 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            max_order = 1
+        cdef double* fringeIntM0 = NULL
+        cdef double* fringeIntP0 = NULL
+        if self._has_fringeIntM0:
+            fringeIntM0 = &self._fringeIntM0[0]
+        if self._has_fringeIntP0:
+            fringeIntP0 = &self._fringeIntP0[0]
         r[0] = particle[0]
         r[1] = particle[1]
         r[2] = particle[2]
         r[3] = particle[3]
         r[5] = -particle[4]
         r[4] = particle[5]
-        StrMPoleSymplectic4Pass(<double *> &r, self.length, A, B, max_order, self.n_slices)
+        StrMPoleSymplectic4Pass(<double *> &r, self.length, 0.0,
+                                &self._A[0], &self._B[0], self._max_order, self.n_slices,
+                                0.0, 0.0, 0, 0, 0.0, 0.0,
+                                self.FringeQuadEntrance, self.FringeQuadExit,
+                                fringeIntM0, fringeIntP0,
+                                <double *> NULL, <double *> NULL,
+                                <double *> NULL, <double *> NULL,
+                                <double *> NULL, <double *> NULL,
+                                1.0, 1)
 
         particle[0] = r[0]
         particle[1] = r[1]
@@ -213,58 +310,18 @@ cdef class Quadrupole(Element):
         particle[3] = r[3]
         particle[4] = -r[5]
         particle[5] = r[4]
-        free(A)
-        free(B)
         if not (particle[0] / self.Ax) ** 2 + (particle[2] / self.Ay) ** 2 < 1:
             return -1
         return 0
 
     cdef int radiation_track(self, double[6] particle):
         cdef double[6] r
-        cdef double* A = NULL
-        cdef double* B = NULL
-        if self.k3 != 0:
-            A = <double *>malloc(4 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(4 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            A[2] = 0.0
-            A[3] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            B[2] = self.k2 / 2
-            B[3] = self.k3 / 6
-            max_order = 3
-        elif self.k2 != 0:
-            A = <double *>malloc(3 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(3 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            A[2] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            B[2] = self.k2 / 2
-            max_order = 2
-        else:
-            A = <double *>malloc(2 * sizeof(double))
-            if not A:
-                raise MemoryError("Unable to allocate memory for array.")
-            B = <double *>malloc(2 * sizeof(double))
-            if not B:
-                raise MemoryError("Unable to allocate memory for array.")
-            A[0] = 0.0
-            A[1] = 0.0
-            B[0] = 0.0
-            B[1] = self.k1
-            max_order = 1
+        cdef double* fringeIntM0 = NULL
+        cdef double* fringeIntP0 = NULL
+        if self._has_fringeIntM0:
+            fringeIntM0 = &self._fringeIntM0[0]
+        if self._has_fringeIntP0:
+            fringeIntP0 = &self._fringeIntP0[0]
         r[0] = particle[0]
         r[1] = particle[1]
         r[2] = particle[2]
@@ -272,7 +329,15 @@ cdef class Quadrupole(Element):
         r[5] = -particle[4]
         r[4] = particle[5]
 
-        StrMPoleSymplectic4RadPass(<double *> &r, self.length, A, B, max_order, self.n_slices, refgamma, <double*>NULL)
+        StrMPoleSymplectic4RadPass(<double *> &r, self.length, 0.0,
+                                   &self._A[0], &self._B[0], self._max_order, self.n_slices,
+                                   0.0, 0.0, 0, 0, 0.0, 0.0,
+                                   self.FringeQuadEntrance, self.FringeQuadExit,
+                                   fringeIntM0, fringeIntP0,
+                                   <double *> NULL, <double *> NULL,
+                                   <double *> NULL, <double *> NULL,
+                                   <double *> NULL, <double *> NULL,
+                                   1.0, refgamma, <double *> NULL, 1)
 
         particle[0] = r[0]
         particle[1] = r[1]
@@ -280,22 +345,25 @@ cdef class Quadrupole(Element):
         particle[3] = r[3]
         particle[4] = -r[5]
         particle[5] = r[4]
-        free(A)
-        free(B)
         if not (particle[0] / self.Ax) ** 2 + (particle[2] / self.Ay) ** 2 < 1:
             return -1
         return 0
 
     cpdef copy(self):
-        return Quadrupole(self.name, self.length, self.k1, self.k2, self.k3, self.n_slices, self.Ax, self.Ay)
+        cdef Quadrupole ele = Quadrupole(self.name, self.length, self._B[1], 2.0 * self._B[2],
+                                         6.0 * self._B[3], self.n_slices, self.Ax, self.Ay)
+        ele._copy_polynom_from(self)
+        ele._copy_fringe_from(self)
+        return ele
 
     cpdef linear_optics(self):
         cdef double[12] twiss0 = [self.betax, self.alphax, self.gammax, self.betay, self.alphay, self.gammay, self.etax, self.etaxp, self.etay, self.etayp, self.psix, self.psiy]
         cdef double[7] integrals = [0, 0, 0, 0, 0, 0, 0]
         cdef double[12] twiss1
         cdef double[6][6] matrix
+        # TODO: linear optics with fringe 
 
-        quad_matrix(matrix, self.length, self.k1)
+        self._matrix(matrix)
         next_twiss(matrix, twiss0, twiss1)
         betax0 = twiss0[0]
         betaz0 = twiss0[3]
@@ -306,7 +374,7 @@ cdef class Quadrupole(Element):
 
         ll = self.length
 
-        K = self.k1
+        K = self._B[1]
         kx2 = K
         kz2 = -K
 
@@ -330,6 +398,9 @@ cdef class Quadrupole(Element):
         cdef double[6] closed_orbit
         cdef double[12] twiss1
         cdef double length, b4l, b3l
+        cdef double k1 = self._B[1]
+        cdef double k2 = 2.0 * self._B[2]
+        cdef double k3 = 6.0 * self._B[3]
         cdef complex h21000, h30000, h10110, h10020, h10200, jj
         cdef complex h21000j, h30000j, h10110j, h10020j, h10200j
         cdef complex  h22000, h11110, h00220, h31000, h40000, h20110, h11200, h20020, h20200, h00310, h00400
@@ -339,11 +410,21 @@ cdef class Quadrupole(Element):
         n_slices = 4
         length = self.length / n_slices
         sub_slices = max(int(self.n_slices / n_slices), 1)
-        b4l = length * self.k3 / 6
-        b3l_0 = length * self.k2 / 2
-        ele_slice = Quadrupole(self.name, length, self.k1, self.k2, self.k3, sub_slices, self.Ax, self.Ay)
+        b4l = length * k3 / 6
+        b3l_0 = length * k2 / 2
+        ele_slice = Quadrupole(self.name, length, k1, k2, k3, sub_slices, self.Ax, self.Ay)
+        ele_slice._copy_polynom_from(self)
         closed_orbit = self.closed_orbit
         for i in range(4):
+            # Disable the internal faces of the four integration slices.
+            ele_slice._copy_fringe_from(self)
+            if i == 0:
+                ele_slice._zero_fringe_face(False, False)
+            elif i == 3:
+                ele_slice._zero_fringe_face(True, False)
+            else:
+                ele_slice._zero_fringe_face(True, True)
+                ele_slice._zero_fringe_face(False, True)
             assign_twiss(ele_slice, twiss0)
             ele_slice.closed_orbit = closed_orbit
             xco = closed_orbit[0]

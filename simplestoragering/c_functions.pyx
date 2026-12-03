@@ -10,21 +10,23 @@ from .components cimport Element
 cdef extern from "<math.h>":
     double atan(double x)
 
-cdef symplectic_track_ele(Element ele, double[6] particle):
+cdef int symplectic_track_ele(Element ele, double[6] particle) noexcept:
+    cdef int flag
     flag = ele.symplectic_track(particle)
     if flag == -1:
         return -1
     else:
         return 0
 
-cdef radiation_track_ele(Element ele, double[6] particle):
+cdef int radiation_track_ele(Element ele, double[6] particle) noexcept:
+    cdef int flag
     flag = ele.radiation_track(particle)
     if flag == -1:
         return -1
     else:
         return 0
 
-cdef track_matrix(Element ele, double[6][6] matrix):
+cdef int track_matrix(Element ele, double[6][6] matrix) noexcept:
     cdef double precision=3e-8
     cdef double[6] p1 = ele.closed_orbit
     cdef double[6] p2 = ele.closed_orbit
@@ -33,6 +35,8 @@ cdef track_matrix(Element ele, double[6][6] matrix):
     cdef double[6] p5 = ele.closed_orbit
     cdef double[6] p6 = ele.closed_orbit
     cdef double[6] p0 = ele.closed_orbit
+    cdef int flag0, flag1, flag2, flag3, flag4, flag5, flag6
+    cdef int i
     p1[0] += precision
     p2[1] += precision
     p3[2] += precision
@@ -46,7 +50,7 @@ cdef track_matrix(Element ele, double[6][6] matrix):
     flag4 = ele.symplectic_track(p4)
     flag5 = ele.symplectic_track(p5)
     flag6 = ele.symplectic_track(p6)
-    if (flag0 + flag1 + flag2 + flag3 + flag4 + flag6) != 0:
+    if flag0 or flag1 or flag2 or flag3 or flag4 or flag5 or flag6:
         return -1
     for i in range(6):
         matrix[i][0] = (p1[i] - p0[i]) / precision
@@ -55,7 +59,8 @@ cdef track_matrix(Element ele, double[6][6] matrix):
         matrix[i][3] = (p4[i] - p0[i]) / precision
         matrix[i][4] = (p5[i] - p0[i]) / precision
         matrix[i][5] = (p6[i] - p0[i]) / precision
-    
+    return 0
+
 cdef next_twiss(double[6][6] matrix,double[12] data0, double[12] data):
     # x direction
     cdef double dpsix, dpsiy, psix, psiy

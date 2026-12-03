@@ -5,7 +5,7 @@ import warnings
 import numpy as np
 cimport numpy as np
 cimport cython
-from .components cimport LineEnd, Mark
+from .components cimport Element, LineEnd, Mark
 from .c_functions cimport symplectic_track_ele
 from .line_matrix cimport line_matrix
 from .globalvars cimport pi, c, Cq, Cr, refgamma, refenergy, refbeta
@@ -48,6 +48,7 @@ class CSLattice(object):
     Methods:
         set_initial_twiss(betax, alphax, betay, alphay, etax, etaxp, etay, etayp)
         linear_optics(periodicity=True, line_mode=False)
+        periodic_matrix(delta=0.0, use_tracking=False)
         driving_terms(verbose=True)
         adts(verbose=True)
         track_chromaticity(order=2, verbose=True, delta=None, matrix_precision=1e-9, resdl_limit=1e-12)
@@ -163,61 +164,87 @@ class CSLattice(object):
                                     * self.length / refenergy / 299792458) ** 0.5 / 2 / pi
                 self.sigma_z = self.sigma_e * fabs(self.etap) * self.length / (2 * pi * self.nuz)
 
-    def _the_periodic_solution(self, delta=0.0, use_track_matrix=False):
+    def _track_matrix(self, delta=0.0, matrix_precision=1e-9, resdl_limit=1e-12):
+        """Compute the one-period transfer matrix by tracking nearby particles."""
+        cdef double[6] particle0, particle1, particle2, particle3, particle4, particle5
+        cdef double precision
+        cdef np.ndarray[dtype=np.float64_t, ndim=2] matrix = np.zeros([6, 6])
+        cdef double[:, :] mv = matrix
+        cdef int flag0, flag1, flag2, flag3, flag4, flag5
+        cdef int i, j
+        cdef Element ele
+
+        xco = np.array([0.0, 0.0, 0.0, 0.0])
+        resdl = 1
+        iter_times = 1
+        precision = matrix_precision
+        d = np.zeros(4)
+        while iter_times <= 10 and resdl > resdl_limit:
+            for i in range(6):
+                particle0[i] = 0.0
+                particle1[i] = 0.0
+                particle2[i] = 0.0
+                particle3[i] = 0.0
+                particle4[i] = 0.0
+                particle5[i] = 0.0
+            particle1[0] = precision
+            particle2[1] = precision
+            particle3[2] = precision
+            particle4[3] = precision
+            particle0[5] = delta
+            particle1[5] = delta
+            particle2[5] = delta
+            particle3[5] = delta
+            particle4[5] = delta
+            particle5[5] = precision + delta
+            for i in range(4):
+                particle0[i] = particle0[i] + xco[i]
+                particle1[i] = particle1[i] + xco[i]
+                particle2[i] = particle2[i] + xco[i]
+                particle3[i] = particle3[i] + xco[i]
+                particle4[i] = particle4[i] + xco[i]
+                particle5[i] = particle5[i] + xco[i]
+            for ele in self.elements:
+                for j in range(6):
+                    ele.closed_orbit[j] = particle0[j]
+                flag0 = symplectic_track_ele(ele, particle0)
+                flag1 = symplectic_track_ele(ele, particle1)
+                flag2 = symplectic_track_ele(ele, particle2)
+                flag3 = symplectic_track_ele(ele, particle3)
+                flag4 = symplectic_track_ele(ele, particle4)
+                flag5 = symplectic_track_ele(ele, particle5)
+                if flag0 or flag1 or flag2 or flag3 or flag4 or flag5:
+                    raise Unstable(f'particle lost at {ele.s}')
+            for i in range(4):
+                mv[i, 0] = (particle1[i] - particle0[i]) / precision
+                mv[i, 1] = (particle2[i] - particle0[i]) / precision
+                mv[i, 2] = (particle3[i] - particle0[i]) / precision
+                mv[i, 3] = (particle4[i] - particle0[i]) / precision
+                mv[i, 5] = (particle5[i] - particle0[i]) / precision
+            for i in range(4):
+                d[i] = particle0[i] - xco[i]
+            dco = np.linalg.solve(np.identity(4) - matrix[:4, :4], d)
+            xco = xco + dco
+            resdl = sum(dco ** 2) ** 0.5
+            iter_times += 1
+        return matrix
+
+    def periodic_matrix(self, delta=0.0, use_tracking=False, matrix_precision=1e-9, resdl_limit=1e-12):
+        """periodic_matrix(self, delta=0.0, use_tracking=False, ...) -> np.ndarray
+
+        Return the 6x6 one-period transfer matrix used by the periodic solution.
+
+        Every element supplies its own matrix through ``Element._matrix``.  Set
+        ``use_tracking=True`` (or pass a nonzero ``delta``) to build the matrix
+        numerically by tracking nearby particles instead.
+        """
+        if delta != 0 or use_tracking:
+            return self._track_matrix(delta, matrix_precision, resdl_limit)
+        return line_matrix(self.elements)
+
+    def _the_periodic_solution(self, delta=0.0, use_tracking=False):
         """compute periodic solution and initialize twiss"""
-        def track_matrix(delta, matrix_precision=1e-9, resdl_limit=1e-12, verbose=True):
-            cdef double[6] particle0, particle1, particle2, particle3, particle4, particle5
-            cdef double precision
-            cdef np.ndarray[dtype=np.float64_t, ndim=2] matrix = np.zeros([6, 6])
-            cdef double[:, :] mv = matrix
-            
-            xco = np.array([0.0, 0.0, 0.0, 0.0])
-            resdl = 1
-            iter_times = 1
-            precision = matrix_precision
-            d = np.zeros(4)
-            while iter_times <= 10 and resdl > resdl_limit:
-                particle0 = [0, 0, 0, 0, 0, delta]
-                particle1 = [precision, 0, 0, 0, 0, delta]
-                particle2 = [0, precision, 0, 0, 0, delta]
-                particle3 = [0, 0, precision, 0, 0, delta]
-                particle4 = [0, 0, 0, precision, 0, delta]
-                particle5 = [0, 0, 0, 0, 0 ,precision + delta]
-                for i in range(4):
-                    particle0[i] = particle0[i] + xco[i]
-                    particle1[i] = particle1[i] + xco[i]
-                    particle2[i] = particle2[i] + xco[i]
-                    particle3[i] = particle3[i] + xco[i]
-                    particle4[i] = particle4[i] + xco[i]
-                    particle5[i] = particle5[i] + xco[i]
-                for nper in range(self.n_periods):
-                    for ele in self.elements:
-                        ele.closed_orbit = particle0
-                        flag0 = symplectic_track_ele(ele, particle0)
-                        flag1 = symplectic_track_ele(ele, particle1)
-                        flag2 = symplectic_track_ele(ele, particle2)
-                        flag3 = symplectic_track_ele(ele, particle3)
-                        flag4 = symplectic_track_ele(ele, particle4)
-                        flag5 = symplectic_track_ele(ele, particle5)
-                        if (flag0 + flag1 + flag2 + flag3 + flag4 + flag5) != 0:
-                            raise Unstable(f'particle lost at {ele.s}')
-                for i in range(4):
-                    mv[i, 0] = (particle1[i] - particle0[i]) / precision
-                    mv[i, 1] = (particle2[i] - particle0[i]) / precision
-                    mv[i, 2] = (particle3[i] - particle0[i]) / precision
-                    mv[i, 3] = (particle4[i] - particle0[i]) / precision
-                    mv[i, 5] = (particle5[i] - particle0[i]) / precision
-                for i in range(4):
-                    d[i] = particle0[i] - xco[i]
-                dco = np.linalg.solve(np.identity(4) - matrix[:4, :4], d)
-                xco = xco + dco
-                resdl = sum(dco ** 2) ** 0.5
-                iter_times += 1
-            return matrix
-        if delta != 0 or use_track_matrix:
-            matrix = track_matrix(delta)
-        else:
-            matrix = line_matrix(self.elements)
+        matrix = self.periodic_matrix(delta=delta, use_tracking=use_tracking)
         cos_mu = (matrix[0, 0] + matrix[1, 1]) / 2
         if not fabs(cos_mu) < 1:
             raise Unstable('can not find period solution')

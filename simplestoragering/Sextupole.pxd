@@ -13,6 +13,7 @@ from libc.math cimport sqrt, cos, sin
 cdef class Sextupole(Element):
     """sextupole"""
 
+    cdef void _matrix(self, double[6][6] matrix) noexcept
     cdef int symplectic_track(self, double[6] particle)
     cdef int radiation_track(self, double[6] particle)
     cpdef copy(self)
