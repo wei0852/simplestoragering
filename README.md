@@ -23,7 +23,7 @@ pip install .
 
 ## Usage
 
-see `example_features.py`.
+see `examples/example_features.py` and `docs/notebooks`.
 
 set reference particle (electron) energy first:
 
@@ -32,6 +32,7 @@ set_ref_energy(energy_MeV: float)
 ```
 or
 ```
+from simplestoragering.globalvars import set_ref_gamma
 set_ref_gamma(gamma: float)
 ```
 ### components
@@ -43,23 +44,24 @@ A storage ring consists of many magnets to guide electron beam,
 * `Quadrupole`
 * `Sextupole`
 * `Octupole`
+* `RFCavity`
 
 $k_n = \dfrac{q}{P_0} \dfrac{\partial^n B_y}{\partial x^n}$. All the components are child classes of the Element class. 
 
 ### Courant-Snyder lattice
-`CSLattice(ele_list: list[Element], n_periods: int, name: str = 'ring')`, lattice solved by C-S method. `name` is used as the default file name when exporting the lattice.
+`CSLattice(ele_list: list[Element], n_periods: int = 1, name: str = 'ring')`, lattice solved by C-S method. `name` is used as the default file name when exporting the lattice.
 
 ## Functions
 
 `symplectic_track(particle, lattice, n_turns: int, record = True)`
 
-`track_4d_closed_orbit(lattice: CSLattice, delta, resdl_limit=1e-16, matrix_precision=1e-9)`
+`track_4d_closed_orbit(lattice: CSLattice, delta, verbose=True, matrix_precision=1e-9, resdl_limit=1e-12)`
 
 `output_opa_file(lattice: CSLattice, file_name=None)`
 
 `output_elegant_file(lattice: CSLattice, filename=None, new_version=True)`
 
-`chromaticity_correction(lattice: CSLattice, sextupole_name_list: list, target: list=None, initial_k2=None, update_sext=True, verbose=True)`
+`chromaticity_correction(lattice: CSLattice, sextupole_name_list: list, target: list=None, initial_k2=None, update_sext=True, use_tracked_ksi=True)`
 
 `adjust_tunes(lattice: CSLattice, quadrupole_name_list: list, target: list, iterations=5, initialize=True)`
 
@@ -67,8 +69,10 @@ $k_n = \dfrac{q}{P_0} \dfrac{\partial^n B_y}{\partial x^n}$. All the components 
 
 * XYGrid()
 * XDeltaGrid()
+* XDeltaLines()
 * NLine()
 * LocalMomentumAperture()
+* DynamicAperturePolyhedron()
 
 and some functions:
 
@@ -76,7 +80,7 @@ and some functions:
 
 `plot_resonance_line_in_ax(ax: Axes, order: int = 3, refnux: float=None, refnuy: float=None)`
 
-`plot_lattice(ele_list, parameter: str or list[str], with_layout=True)`
+`plot_lattice(lattice, parameters: str or list[str], with_layout=True)`
 
 or use `get_col(ele_list, parameter)` to get a column of the parameter along the element list.
 
