@@ -8,8 +8,10 @@ import simplestoragering as ssr
 
 @pytest.mark.parametrize("module,names", [
     ("lattice_utils", ["element_index"]),
-    ("lattice_io.opa", ["output_opa_file"]),
+    ("lattice_io.opa", ["output_opa_file", "read_opa_file"]),
     ("lattice_io.elegant", ["output_elegant_file"]),
+    ("lattice_io.native", ["read_lattice_file", "write_lattice_file"]),
+    ("lattice_io.python_writer", ["write_python_lattice_file"]),
     ("correction", ["adjust_tunes", "chromaticity_correction"]),
     ("longitudinal", ["track_alpha_c", "calculate_eta_from_alpha"]),
     ("find_aperture.dynamic_aperture", ["XDeltaLines", "XDeltaGrid", "XYGrid", "NLine"]),
@@ -21,6 +23,19 @@ def test_public_imports_resolve_to_implementation(module, names):
     implementation = importlib.import_module("simplestoragering." + module)
     for name in names:
         assert getattr(ssr, name) is getattr(implementation, name)
+
+
+def test_format_constants_live_in_lattice_io_modules_only():
+    from simplestoragering.lattice_io import native, opa
+
+    for name in ("FORMAT_NAME", "FORMAT_VERSION", "DEFAULT_EXTENSION",
+                 "THIN_MULTIPOLE_LENGTH"):
+        assert not hasattr(ssr, name)
+
+    assert native.FORMAT_NAME == "simplestoragering-lattice"
+    assert native.FORMAT_VERSION == 1
+    assert native.DEFAULT_EXTENSION == ".slr"
+    assert opa.THIN_MULTIPOLE_LENGTH == 0.001
 
 
 @pytest.mark.parametrize("grid", [

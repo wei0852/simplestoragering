@@ -16,7 +16,9 @@ from .CSLattice import CSLattice
 from .DrivingTerms import DrivingTerms, compute_driving_terms
 from .QuadraticFunctionFitter import QuadraticFunctionFitter
 from .plotlib import plot_lattice, plot_layout_in_ax, plot_with_background, get_col, plot_resonance_line_in_ax, plot_RDTs_along_ring, plot_rf_bucket
-from .lattice_io import output_opa_file, output_elegant_file
+from .lattice_io import (output_elegant_file, output_opa_file,
+                         read_lattice_file, read_opa_file, write_lattice_file,
+                         write_python_lattice_file)
 from .correction import chromaticity_correction, adjust_tunes
 from .longitudinal import calculate_eta_from_alpha, track_alpha_c
 from .lattice_utils import element_index
@@ -52,7 +54,11 @@ __all__ = [
     'plot_RDTs_along_ring',
     'plot_rf_bucket',
     'output_opa_file',
+    'read_opa_file',
     'output_elegant_file',
+    'read_lattice_file',
+    'write_lattice_file',
+    'write_python_lattice_file',
     'chromaticity_correction',
     'adjust_tunes',
     'calculate_eta_from_alpha',
